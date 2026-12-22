@@ -1,0 +1,54 @@
+{
+  "id": "/",
+  "name": "WATCH AS — Cinematic Playlist Studio",
+  "short_name": "WATCH AS",
+  "description": "Build, rank, track episodes, discover movies & series, and follow entertainment news in a cinematic 35mm playlist studio.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#0b1110",
+  "theme_color": "#0b1110",
+  "categories": ["entertainment", "movies", "lifestyle"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "My Playlists",
+      "short_name": "Playlists",
+      "url": "/playlists",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Suggestor & Stats",
+      "short_name": "Feature",
+      "url": "/feature",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Entertainment News",
+      "short_name": "News",
+      "url": "/feature?tab=news",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

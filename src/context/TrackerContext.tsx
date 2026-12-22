@@ -1,0 +1,892 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import type {
+  EpisodeProgressRecord,
+  MediaType,
+  MovieWatchLogRecord,
+} from '../types';
+import { supabase } from '../lib/supabase';
+import { getTodayIstIso } from '../lib/dateTz';
+import {
+  fetchMediaDetailedMetadata,
+  fetchTvSeasonDetails,
+  fetchTvSeasonsList,
+  isTmdbConfigured,
+} from '../lib/tmdb';
+import { useAuth } from './AuthContext';
+import { usePreferences } from './PreferencesContext';
+
+interface ActionResult<T = undefined> {
+  data?: T;
+  error: string | null;
+}
+
+function formatTrackerError(err: unknown, fallback: string): string {
+  if (!err) return fallback;
+  const obj = err as { code?: string; message?: string };
+  const code = obj.code ? String(obj.code) : '';
+  const msg = obj.message ? String(obj.message) : '';
+
+  if (code === '42P01' || code === 'PGRST205') {
+    return 'Database Tables Missing: Run supabase/migrations/005_episode_tracker_and_calendar.sql In Your Supabase SQL Editor.';
+  }
+  if (code === '42501') {
+    return `Database Permission Denied (42501): ${msg || 'Check RLS Policies.'} Run 005_episode_tracker_and_calendar.sql.`;
+  }
+  if (msg) return code ? `${msg} (${code})` : msg;
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
+export function episodeKey(
+  seriesId: number,
+  seasonNumber: number,
+  episodeNumber: number
+): string {
+  return `${seriesId}:s${seasonNumber}:e${episodeNumber}`;
+}
+
+export function mediaLogKey(mediaType: MediaType, tmdbId: number): string {
+  return `${mediaType}:${tmdbId}`;
+}
+
+export interface UpsertEpisodeParams {
+  series_tmdb_id: number;
+  series_title: string;
+  series_poster_path: string | null;
+  season_number: number;
+  episode_number: number;
+  episode_tmdb_id: number | null;
+  episode_name: string;
+  still_path: string | null;
+  runtime_minutes: number | null;
+  watched: boolean;
+  watched_on?: string | null;
+  exclude_from_calendar?: boolean;
+}
+
+export interface UpsertMediaLogParams {
+  tmdb_id: number;
+  media_type: MediaType;
+  title: string;
+  poster_path: string | null;
+  release_date: string | null;
+  runtime_minutes?: number | null;
+  watched_on?: string | null;
+  exclude_from_calendar?: boolean;
+  recordTodayIfMissing?: boolean;
+}
+
+interface TrackerContextValue {
+  episodes: EpisodeProgressRecord[];
+  mediaLogs: MovieWatchLogRecord[];
+  loading: boolean;
+  error: string | null;
+  missingTables: boolean;
+  refreshTracker: () => Promise<void>;
+  getEpisodeRecord: (
+    seriesId: number,
+    seasonNumber: number,
+    episodeNumber: number
+  ) => EpisodeProgressRecord | undefined;
+  getSeriesEpisodeStats: (seriesId: number) => {
+    watchedCount: number;
+    watchedBySeason: Map<number, number>;
+    totalRuntimeMinutes: number;
+  };
+  getMediaLog: (tmdbId: number, mediaType: MediaType) => MovieWatchLogRecord | undefined;
+  upsertEpisodeProgress: (
+    params: UpsertEpisodeParams
+  ) => Promise<ActionResult<EpisodeProgressRecord>>;
+  bulkMarkSeasonWatched: (
+    episodesList: UpsertEpisodeParams[]
+  ) => Promise<ActionResult>;
+  markAllSeriesEpisodesWatched: (
+    seriesId: number,
+    seriesTitle: string,
+    seriesPosterPath: string | null,
+    watchedDate?: string,
+    defaultExcludeFromCalendar?: boolean
+  ) => Promise<ActionResult<{ markedCount: number }>>;
+  clearSeriesEpisodesWatched: (seriesId: number) => Promise<ActionResult>;
+  updateSeriesWatchedDate: (
+    seriesId: number,
+    watchedOn: string
+  ) => Promise<ActionResult>;
+  toggleEpisodeCalendarExclusion: (
+    params: UpsertEpisodeParams,
+    excludeFromCalendar: boolean
+  ) => Promise<ActionResult<EpisodeProgressRecord>>;
+  updateEpisodeWatchedDate: (
+    seriesId: number,
+    seasonNumber: number,
+    episodeNumber: number,
+    watchedOn: string
+  ) => Promise<ActionResult<EpisodeProgressRecord>>;
+  upsertMediaLog: (
+    params: UpsertMediaLogParams
+  ) => Promise<ActionResult<MovieWatchLogRecord>>;
+  toggleMediaCalendarExclusion: (
+    params: Omit<UpsertMediaLogParams, 'watched_on' | 'exclude_from_calendar'>,
+    excludeFromCalendar: boolean
+  ) => Promise<ActionResult<MovieWatchLogRecord>>;
+  updateMediaWatchedDate: (
+    tmdbId: number,
+    mediaType: MediaType,
+    watchedOn: string
+  ) => Promise<ActionResult<MovieWatchLogRecord>>;
+  removeMediaWatchedDate: (
+    tmdbId: number,
+    mediaType: MediaType
+  ) => Promise<ActionResult>;
+}
+
+const TrackerContext = createContext<TrackerContextValue | null>(null);
+
+export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const { recordLastUpdated } = usePreferences();
+
+  const [episodes, setEpisodes] = useState<EpisodeProgressRecord[]>([]);
+  const [mediaLogs, setMediaLogs] = useState<MovieWatchLogRecord[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [missingTables, setMissingTables] = useState(false);
+
+  const refreshTracker = useCallback(async () => {
+    if (!supabase || !userId) {
+      setEpisodes([]);
+      setMediaLogs([]);
+      setError(null);
+      setMissingTables(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    setMissingTables(false);
+
+    try {
+      const [epRes, logRes] = await Promise.all([
+        supabase
+          .from('episode_progress')
+          .select(
+            'id, user_id, series_tmdb_id, series_title, series_poster_path, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
+          )
+          .eq('user_id', userId),
+        supabase
+          .from('movie_watch_logs')
+          .select(
+            'id, user_id, tmdb_id, media_type, title, poster_path, release_date, runtime_minutes, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
+          )
+          .eq('user_id', userId),
+      ]);
+
+      const missingEp =
+        epRes.error &&
+        (epRes.error.code === '42P01' || epRes.error.code === 'PGRST205');
+      const missingLog =
+        logRes.error &&
+        (logRes.error.code === '42P01' || logRes.error.code === 'PGRST205');
+
+      if (missingEp || missingLog) {
+        setMissingTables(true);
+        setError(
+          'Episode Tracker & Calendar Tables Are Not Created Yet. Run supabase/migrations/005_episode_tracker_and_calendar.sql In Your Supabase SQL Editor.'
+        );
+        return;
+      }
+
+      if (epRes.error) throw epRes.error;
+      if (logRes.error) throw logRes.error;
+
+      setEpisodes((epRes.data || []) as EpisodeProgressRecord[]);
+      setMediaLogs((logRes.data || []) as MovieWatchLogRecord[]);
+      recordLastUpdated();
+    } catch (err) {
+      console.error('[WATCH AS][Tracker] Load Failed:', err);
+      setError(
+        formatTrackerError(err, 'Could Not Load Episode & Calendar Data From Supabase.')
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [userId, recordLastUpdated]);
+
+  useEffect(() => {
+    void refreshTracker();
+  }, [refreshTracker]);
+
+  const episodeMap = useMemo(() => {
+    const map = new Map<string, EpisodeProgressRecord>();
+    for (const ep of episodes) {
+      map.set(episodeKey(ep.series_tmdb_id, ep.season_number, ep.episode_number), ep);
+    }
+    return map;
+  }, [episodes]);
+
+  const mediaLogMap = useMemo(() => {
+    const map = new Map<string, MovieWatchLogRecord>();
+    for (const log of mediaLogs) {
+      map.set(mediaLogKey(log.media_type, log.tmdb_id), log);
+    }
+    return map;
+  }, [mediaLogs]);
+
+  const getEpisodeRecord = useCallback(
+    (seriesId: number, seasonNumber: number, episodeNumber: number) =>
+      episodeMap.get(episodeKey(seriesId, seasonNumber, episodeNumber)),
+    [episodeMap]
+  );
+
+  const getSeriesEpisodeStats = useCallback(
+    (seriesId: number) => {
+      let watchedCount = 0;
+      let totalRuntimeMinutes = 0;
+      const watchedBySeason = new Map<number, number>();
+      for (const ep of episodes) {
+        if (ep.series_tmdb_id !== seriesId || !ep.watched) continue;
+        watchedCount += 1;
+        totalRuntimeMinutes += ep.runtime_minutes || 0;
+        watchedBySeason.set(
+          ep.season_number,
+          (watchedBySeason.get(ep.season_number) || 0) + 1
+        );
+      }
+      return { watchedCount, watchedBySeason, totalRuntimeMinutes };
+    },
+    [episodes]
+  );
+
+  const getMediaLog = useCallback(
+    (tmdbId: number, mediaType: MediaType) =>
+      mediaLogMap.get(mediaLogKey(mediaType, tmdbId)),
+    [mediaLogMap]
+  );
+
+  const upsertEpisodeProgress = useCallback(
+    async (
+      params: UpsertEpisodeParams
+    ): Promise<ActionResult<EpisodeProgressRecord>> => {
+      if (!supabase || !user) {
+        return { error: 'Please Sign In To Track Episodes.' };
+      }
+
+      const existing = episodeMap.get(
+        episodeKey(params.series_tmdb_id, params.season_number, params.episode_number)
+      );
+
+      const nextWatchedOn = params.watched
+        ? params.watched_on !== undefined
+          ? params.watched_on
+          : existing?.watched_on || getTodayIstIso()
+        : null;
+
+      const nextExclude =
+        params.exclude_from_calendar !== undefined
+          ? params.exclude_from_calendar
+          : existing?.exclude_from_calendar ?? false;
+
+      const payload = {
+        user_id: user.id,
+        series_tmdb_id: params.series_tmdb_id,
+        series_title: params.series_title.trim().slice(0, 200),
+        series_poster_path: params.series_poster_path,
+        season_number: params.season_number,
+        episode_number: params.episode_number,
+        episode_tmdb_id: params.episode_tmdb_id,
+        episode_name: params.episode_name.trim().slice(0, 200),
+        still_path: params.still_path,
+        runtime_minutes:
+          typeof params.runtime_minutes === 'number' && params.runtime_minutes >= 0
+            ? Math.round(params.runtime_minutes)
+            : null,
+        watched: params.watched,
+        watched_on: nextWatchedOn,
+        watched_at: params.watched ? existing?.watched_at || new Date().toISOString() : null,
+        exclude_from_calendar: nextExclude,
+      };
+
+      try {
+        const { data, error: upsertErr } = await supabase
+          .from('episode_progress')
+          .upsert(payload, {
+            onConflict: 'user_id,series_tmdb_id,season_number,episode_number',
+          })
+          .select(
+            'id, user_id, series_tmdb_id, series_title, series_poster_path, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
+          )
+          .single();
+
+        if (upsertErr) {
+          if (upsertErr.code === '42P01' || upsertErr.code === 'PGRST205') {
+            setMissingTables(true);
+          }
+          throw upsertErr;
+        }
+
+        const saved = data as EpisodeProgressRecord;
+        setEpisodes((prev) => {
+          const idx = prev.findIndex(
+            (e) =>
+              e.series_tmdb_id === saved.series_tmdb_id &&
+              e.season_number === saved.season_number &&
+              e.episode_number === saved.episode_number
+          );
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = saved;
+            return next;
+          }
+          return [saved, ...prev];
+        });
+        recordLastUpdated(saved.updated_at);
+        return { data: saved, error: null };
+      } catch (err) {
+        console.error('[WATCH AS][Tracker] Episode Upsert Failed:', err);
+        return { error: formatTrackerError(err, 'Could Not Save Episode Progress.') };
+      }
+    },
+    [user, episodeMap, recordLastUpdated]
+  );
+
+  const bulkMarkSeasonWatched = useCallback(
+    async (episodesList: UpsertEpisodeParams[]): Promise<ActionResult> => {
+      if (!supabase || !user) return { error: 'Please Sign In To Track Episodes.' };
+      if (episodesList.length === 0) return { error: null };
+
+      const today = getTodayIstIso();
+      const nowIso = new Date().toISOString();
+
+      const rows = episodesList.map((params) => {
+        const existing = episodeMap.get(
+          episodeKey(params.series_tmdb_id, params.season_number, params.episode_number)
+        );
+        return {
+          user_id: user.id,
+          series_tmdb_id: params.series_tmdb_id,
+          series_title: params.series_title.trim().slice(0, 200),
+          series_poster_path: params.series_poster_path,
+          season_number: params.season_number,
+          episode_number: params.episode_number,
+          episode_tmdb_id: params.episode_tmdb_id,
+          episode_name: params.episode_name.trim().slice(0, 200),
+          still_path: params.still_path,
+          runtime_minutes:
+            typeof params.runtime_minutes === 'number' && params.runtime_minutes >= 0
+              ? Math.round(params.runtime_minutes)
+              : null,
+          watched: params.watched,
+          watched_on: params.watched ? existing?.watched_on || params.watched_on || today : null,
+          watched_at: params.watched ? existing?.watched_at || nowIso : null,
+          exclude_from_calendar:
+            params.exclude_from_calendar ?? existing?.exclude_from_calendar ?? false,
+        };
+      });
+
+      try {
+        const { data, error: upsertErr } = await supabase
+          .from('episode_progress')
+          .upsert(rows, {
+            onConflict: 'user_id,series_tmdb_id,season_number,episode_number',
+          })
+          .select(
+            'id, user_id, series_tmdb_id, series_title, series_poster_path, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
+          );
+
+        if (upsertErr) throw upsertErr;
+        const savedRows = (data || []) as EpisodeProgressRecord[];
+
+        setEpisodes((prev) => {
+          const map = new Map(
+            prev.map((e) => [
+              episodeKey(e.series_tmdb_id, e.season_number, e.episode_number),
+              e,
+            ])
+          );
+          for (const s of savedRows) {
+            map.set(episodeKey(s.series_tmdb_id, s.season_number, s.episode_number), s);
+          }
+          return Array.from(map.values());
+        });
+        recordLastUpdated(nowIso);
+        return { error: null };
+      } catch (err) {
+        return { error: formatTrackerError(err, 'Could Not Update Season Episodes.') };
+      }
+    },
+    [user, episodeMap, recordLastUpdated]
+  );
+
+  const toggleEpisodeCalendarExclusion = useCallback(
+    async (
+      params: UpsertEpisodeParams,
+      excludeFromCalendar: boolean
+    ): Promise<ActionResult<EpisodeProgressRecord>> => {
+      const existing = episodeMap.get(
+        episodeKey(params.series_tmdb_id, params.season_number, params.episode_number)
+      );
+      return upsertEpisodeProgress({
+        ...params,
+        watched: existing?.watched ?? params.watched,
+        watched_on: existing?.watched_on ?? params.watched_on ?? null,
+        exclude_from_calendar: excludeFromCalendar,
+      });
+    },
+    [episodeMap, upsertEpisodeProgress]
+  );
+
+  const updateEpisodeWatchedDate = useCallback(
+    async (
+      seriesId: number,
+      seasonNumber: number,
+      episodeNumber: number,
+      watchedOn: string
+    ): Promise<ActionResult<EpisodeProgressRecord>> => {
+      const existing = episodeMap.get(episodeKey(seriesId, seasonNumber, episodeNumber));
+      if (!existing) return { error: 'Episode Record Not Found.' };
+      return upsertEpisodeProgress({
+        series_tmdb_id: existing.series_tmdb_id,
+        series_title: existing.series_title,
+        series_poster_path: existing.series_poster_path,
+        season_number: existing.season_number,
+        episode_number: existing.episode_number,
+        episode_tmdb_id: existing.episode_tmdb_id,
+        episode_name: existing.episode_name,
+        still_path: existing.still_path,
+        runtime_minutes: existing.runtime_minutes,
+        watched: existing.watched,
+        watched_on: watchedOn || null,
+        exclude_from_calendar: existing.exclude_from_calendar,
+      });
+    },
+    [episodeMap, upsertEpisodeProgress]
+  );
+
+  const upsertMediaLog = useCallback(
+    async (
+      params: UpsertMediaLogParams
+    ): Promise<ActionResult<MovieWatchLogRecord>> => {
+      if (!supabase || !user) {
+        return { error: 'Please Sign In To Save Calendar Settings.' };
+      }
+
+      const existing = mediaLogMap.get(mediaLogKey(params.media_type, params.tmdb_id));
+      let runtime = params.runtime_minutes ?? existing?.runtime_minutes ?? null;
+
+      // Best-effort runtime fetch for movies so Watch Calendar shows accurate movie runtime
+      if (runtime === null && params.media_type === 'movie' && isTmdbConfigured) {
+        try {
+          const meta = await fetchMediaDetailedMetadata(params.tmdb_id, 'movie');
+          if (meta.runtime && meta.runtime > 0) runtime = meta.runtime;
+        } catch {
+          // Leave null gracefully
+        }
+      }
+
+      const watchedOn =
+        params.watched_on !== undefined
+          ? params.watched_on
+          : existing?.watched_on ??
+            (params.recordTodayIfMissing ? getTodayIstIso() : null);
+
+      const excludeFromCalendar =
+        params.exclude_from_calendar !== undefined
+          ? params.exclude_from_calendar
+          : existing?.exclude_from_calendar ?? false;
+
+      const payload = {
+        user_id: user.id,
+        tmdb_id: params.tmdb_id,
+        media_type: params.media_type,
+        title: params.title.trim().slice(0, 200),
+        poster_path: params.poster_path,
+        release_date: params.release_date,
+        runtime_minutes:
+          typeof runtime === 'number' && runtime >= 0 ? Math.round(runtime) : null,
+        watched_on: watchedOn,
+        watched_at: watchedOn ? existing?.watched_at || new Date().toISOString() : null,
+        exclude_from_calendar: excludeFromCalendar,
+      };
+
+      try {
+        const { data, error: upsertErr } = await supabase
+          .from('movie_watch_logs')
+          .upsert(payload, { onConflict: 'user_id,tmdb_id,media_type' })
+          .select(
+            'id, user_id, tmdb_id, media_type, title, poster_path, release_date, runtime_minutes, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
+          )
+          .single();
+
+        if (upsertErr) {
+          if (upsertErr.code === '42P01' || upsertErr.code === 'PGRST205') {
+            setMissingTables(true);
+          }
+          throw upsertErr;
+        }
+
+        const saved = data as MovieWatchLogRecord;
+        setMediaLogs((prev) => {
+          const idx = prev.findIndex(
+            (l) => l.tmdb_id === saved.tmdb_id && l.media_type === saved.media_type
+          );
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = saved;
+            return next;
+          }
+          return [saved, ...prev];
+        });
+        recordLastUpdated(saved.updated_at);
+        return { data: saved, error: null };
+      } catch (err) {
+        console.error('[WATCH AS][Tracker] Media Log Upsert Failed:', err);
+        return { error: formatTrackerError(err, 'Could Not Save Calendar Setting.') };
+      }
+    },
+    [user, mediaLogMap, recordLastUpdated]
+  );
+
+  // ONLY toggles calendar inclusion — NEVER marks an item as watched!
+  const toggleMediaCalendarExclusion = useCallback(
+    async (
+      params: Omit<UpsertMediaLogParams, 'watched_on' | 'exclude_from_calendar'>,
+      excludeFromCalendar: boolean
+    ): Promise<ActionResult<MovieWatchLogRecord>> => {
+      const existing = mediaLogMap.get(mediaLogKey(params.media_type, params.tmdb_id));
+      return upsertMediaLog({
+        ...params,
+        watched_on: existing?.watched_on ?? null,
+        exclude_from_calendar: excludeFromCalendar,
+      });
+    },
+    [mediaLogMap, upsertMediaLog]
+  );
+
+  const updateMediaWatchedDate = useCallback(
+    async (
+      tmdbId: number,
+      mediaType: MediaType,
+      watchedOn: string
+    ): Promise<ActionResult<MovieWatchLogRecord>> => {
+      const existing = mediaLogMap.get(mediaLogKey(mediaType, tmdbId));
+      if (!existing) return { error: 'Watch Log Not Found.' };
+      return upsertMediaLog({
+        tmdb_id: existing.tmdb_id,
+        media_type: existing.media_type,
+        title: existing.title,
+        poster_path: existing.poster_path,
+        release_date: existing.release_date,
+        runtime_minutes: existing.runtime_minutes,
+        watched_on: watchedOn || null,
+        exclude_from_calendar: existing.exclude_from_calendar,
+      });
+    },
+    [mediaLogMap, upsertMediaLog]
+  );
+
+  const markAllSeriesEpisodesWatched = useCallback(
+    async (
+      seriesId: number,
+      seriesTitle: string,
+      seriesPosterPath: string | null,
+      watchedDate?: string,
+      defaultExcludeFromCalendar = false
+    ): Promise<ActionResult<{ markedCount: number }>> => {
+      if (!supabase || !user) return { error: 'Please Sign In To Track Episodes.' };
+      if (!isTmdbConfigured) return { error: 'TMDB Proxy Is Not Configured.' };
+
+      const bulkDate = watchedDate || getTodayIstIso();
+      const nowIso = new Date().toISOString();
+
+      try {
+        const { seasons } = await fetchTvSeasonsList(seriesId);
+        const regularSeasons = seasons.filter((s) => s.season_number > 0);
+        if (regularSeasons.length === 0) {
+          return { data: { markedCount: 0 }, error: null };
+        }
+
+        const allRows: Array<{
+          user_id: string;
+          series_tmdb_id: number;
+          series_title: string;
+          series_poster_path: string | null;
+          season_number: number;
+          episode_number: number;
+          episode_tmdb_id: number | null;
+          episode_name: string;
+          still_path: string | null;
+          runtime_minutes: number | null;
+          watched: boolean;
+          watched_on: string;
+          watched_at: string;
+          exclude_from_calendar: boolean;
+        }> = [];
+
+        const CONCURRENCY = 3;
+        for (let i = 0; i < regularSeasons.length; i += CONCURRENCY) {
+          const chunk = regularSeasons.slice(i, i + CONCURRENCY);
+          const settled = await Promise.allSettled(
+            chunk.map((s) => fetchTvSeasonDetails(seriesId, s.season_number))
+          );
+
+          for (const res of settled) {
+            if (res.status !== 'fulfilled') continue;
+            const season = res.value;
+            for (const ep of season.episodes) {
+              const existing = episodeMap.get(
+                episodeKey(seriesId, season.season_number, ep.episode_number)
+              );
+              // Preserve individual watch dates for episodes that were ALREADY watched!
+              const preservedWatchedOn =
+                existing?.watched && existing.watched_on
+                  ? existing.watched_on
+                  : bulkDate;
+              const preservedWatchedAt =
+                existing?.watched && existing.watched_at
+                  ? existing.watched_at
+                  : nowIso;
+              // Respect each episode's existing "Do Not Add To Calendar" preference!
+              const preservedExclude =
+                existing !== undefined
+                  ? existing.exclude_from_calendar
+                  : defaultExcludeFromCalendar;
+
+              allRows.push({
+                user_id: user.id,
+                series_tmdb_id: seriesId,
+                series_title: seriesTitle.trim().slice(0, 200),
+                series_poster_path: seriesPosterPath,
+                season_number: season.season_number,
+                episode_number: ep.episode_number,
+                episode_tmdb_id: ep.id,
+                episode_name: ep.name.trim().slice(0, 200),
+                still_path: ep.still_path,
+                runtime_minutes:
+                  typeof ep.runtime === 'number' && ep.runtime >= 0
+                    ? Math.round(ep.runtime)
+                    : null,
+                watched: true,
+                watched_on: preservedWatchedOn,
+                watched_at: preservedWatchedAt,
+                exclude_from_calendar: preservedExclude,
+              });
+            }
+          }
+        }
+
+        if (allRows.length === 0) {
+          return { data: { markedCount: 0 }, error: null };
+        }
+
+        // Upsert in chunks of 100 to avoid oversized payloads on long-running series
+        const savedRows: EpisodeProgressRecord[] = [];
+        for (let i = 0; i < allRows.length; i += 100) {
+          const batch = allRows.slice(i, i + 100);
+          const { data, error: upsertErr } = await supabase
+            .from('episode_progress')
+            .upsert(batch, {
+              onConflict: 'user_id,series_tmdb_id,season_number,episode_number',
+            })
+            .select(
+              'id, user_id, series_tmdb_id, series_title, series_poster_path, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
+            );
+          if (upsertErr) {
+            if (upsertErr.code === '42P01' || upsertErr.code === 'PGRST205') {
+              setMissingTables(true);
+            }
+            throw upsertErr;
+          }
+          savedRows.push(...((data || []) as EpisodeProgressRecord[]));
+        }
+
+        setEpisodes((prev) => {
+          const map = new Map(
+            prev.map((e) => [
+              episodeKey(e.series_tmdb_id, e.season_number, e.episode_number),
+              e,
+            ])
+          );
+          for (const s of savedRows) {
+            map.set(episodeKey(s.series_tmdb_id, s.season_number, s.episode_number), s);
+          }
+          return Array.from(map.values());
+        });
+        recordLastUpdated(nowIso);
+        return { data: { markedCount: savedRows.length }, error: null };
+      } catch (err) {
+        console.error('[WATCH AS][Tracker] Bulk Series Mark Failed:', err);
+        return {
+          error: formatTrackerError(err, 'Could Not Mark All Episodes As Watched.'),
+        };
+      }
+    },
+    [user, episodeMap, recordLastUpdated]
+  );
+
+  const clearSeriesEpisodesWatched = useCallback(
+    async (seriesId: number): Promise<ActionResult> => {
+      if (!supabase || !user) return { error: 'Please Sign In To Track Episodes.' };
+
+      const affected = episodes.filter(
+        (e) => e.series_tmdb_id === seriesId && e.watched
+      );
+      if (!loading && affected.length === 0) return { error: null };
+
+      try {
+        // Set watched=false while strictly preserving each episode's exclude_from_calendar preference
+        const { error: updErr } = await supabase
+          .from('episode_progress')
+          .update({ watched: false, watched_on: null, watched_at: null })
+          .eq('user_id', user.id)
+          .eq('series_tmdb_id', seriesId);
+
+        if (updErr) throw updErr;
+
+        setEpisodes((prev) =>
+          prev.map((e) =>
+            e.series_tmdb_id === seriesId
+              ? { ...e, watched: false, watched_on: null, watched_at: null }
+              : e
+          )
+        );
+        recordLastUpdated();
+        return { error: null };
+      } catch (err) {
+        return { error: formatTrackerError(err, 'Could Not Reset Series Episodes.') };
+      }
+    },
+    [user, episodes, loading, recordLastUpdated]
+  );
+
+  // Updates watched_on on all currently watched episodes of a series (preserves exclude_from_calendar)
+  const updateSeriesWatchedDate = useCallback(
+    async (seriesId: number, watchedOn: string): Promise<ActionResult> => {
+      if (!supabase || !user) return { error: 'Please Sign In To Update Watch Dates.' };
+      if (!watchedOn) return { error: 'Please Select A Valid Date.' };
+      const hasWatched = episodes.some(
+        (e) => e.series_tmdb_id === seriesId && e.watched
+      );
+      if (!hasWatched) return { error: null };
+
+      try {
+        const { error: updErr } = await supabase
+          .from('episode_progress')
+          .update({ watched_on: watchedOn })
+          .eq('user_id', user.id)
+          .eq('series_tmdb_id', seriesId)
+          .eq('watched', true);
+
+        if (updErr) {
+          if (updErr.code === '42P01' || updErr.code === 'PGRST205') {
+            setMissingTables(true);
+          }
+          throw updErr;
+        }
+
+        setEpisodes((prev) =>
+          prev.map((e) =>
+            e.series_tmdb_id === seriesId && e.watched
+              ? { ...e, watched_on: watchedOn }
+              : e
+          )
+        );
+        recordLastUpdated();
+        return { error: null };
+      } catch (err) {
+        return {
+          error: formatTrackerError(err, 'Could Not Update Series Watch Date.'),
+        };
+      }
+    },
+    [user, episodes, recordLastUpdated]
+  );
+
+  const removeMediaWatchedDate = useCallback(
+    async (tmdbId: number, mediaType: MediaType): Promise<ActionResult> => {
+      if (!supabase || !user) return { error: 'Not Signed In.' };
+      const existing = mediaLogMap.get(mediaLogKey(mediaType, tmdbId));
+      if (!existing) return { error: null };
+      const res = await upsertMediaLog({
+        tmdb_id: existing.tmdb_id,
+        media_type: existing.media_type,
+        title: existing.title,
+        poster_path: existing.poster_path,
+        release_date: existing.release_date,
+        runtime_minutes: existing.runtime_minutes,
+        watched_on: null,
+        exclude_from_calendar: existing.exclude_from_calendar,
+      });
+      return { error: res.error };
+    },
+    [user, mediaLogMap, upsertMediaLog]
+  );
+
+  const value = useMemo<TrackerContextValue>(
+    () => ({
+      episodes,
+      mediaLogs,
+      loading,
+      error,
+      missingTables,
+      refreshTracker,
+      getEpisodeRecord,
+      getSeriesEpisodeStats,
+      getMediaLog,
+      upsertEpisodeProgress,
+      bulkMarkSeasonWatched,
+      markAllSeriesEpisodesWatched,
+      clearSeriesEpisodesWatched,
+      updateSeriesWatchedDate,
+      toggleEpisodeCalendarExclusion,
+      updateEpisodeWatchedDate,
+      upsertMediaLog,
+      toggleMediaCalendarExclusion,
+      updateMediaWatchedDate,
+      removeMediaWatchedDate,
+    }),
+    [
+      episodes,
+      mediaLogs,
+      loading,
+      error,
+      missingTables,
+      refreshTracker,
+      getEpisodeRecord,
+      getSeriesEpisodeStats,
+      getMediaLog,
+      upsertEpisodeProgress,
+      bulkMarkSeasonWatched,
+      markAllSeriesEpisodesWatched,
+      clearSeriesEpisodesWatched,
+      updateSeriesWatchedDate,
+      toggleEpisodeCalendarExclusion,
+      updateEpisodeWatchedDate,
+      upsertMediaLog,
+      toggleMediaCalendarExclusion,
+      updateMediaWatchedDate,
+      removeMediaWatchedDate,
+    ]
+  );
+
+  return (
+    <TrackerContext.Provider value={value}>{children}</TrackerContext.Provider>
+  );
+};
+
+export function useTracker(): TrackerContextValue {
+  const ctx = useContext(TrackerContext);
+  if (!ctx) {
+    throw new Error('useTracker must be used within TrackerProvider');
+  }
+  return ctx;
+}

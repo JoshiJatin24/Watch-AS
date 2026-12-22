@@ -1,0 +1,1334 @@
+@import "tailwindcss";
+
+/* ============================================================
+   WATCH AS Design System
+   60% Funky Editorial | 25% Dimensional 3D & Glow | 15% Cinema
+   Zero purple-to-blue gradients. Zero glassmorphism. Zero fade hovers.
+   ============================================================ */
+
+@layer base {
+  :root,
+  [data-theme="dark"] {
+    --bg-canvas: rgba(16, 24, 23, 0.92);
+    --bg-canvas-deep: #0b1211;
+    --bg-surface: rgba(21, 31, 30, 0.9);
+    --bg-elevated: rgba(28, 41, 39, 0.95);
+    --bg-inset: rgba(16, 25, 24, 0.86);
+
+    --ink-primary: #f6f2e8;
+    --ink-secondary: #cdd8d1;
+    --ink-muted: #98aba2;
+    --ink-inverse: #0c0f0e;
+
+    --border-crisp: #354a45;
+    --border-strong: #4d6760;
+    --bevel-top: rgba(255, 255, 255, 0.11);
+
+    --accent-lime: #c8ff2e;
+    --accent-lime-text: #c8ff2e;
+    --accent-lime-rim: #80b300;
+    --accent-lime-glow: rgba(200, 255, 46, 0.44);
+    --accent-lime-soft: rgba(200, 255, 46, 0.14);
+
+    --accent-tangerine: #ff5a26;
+    --accent-tangerine-text: #ff7a4d;
+    --accent-tangerine-rim: #b83208;
+    --accent-tangerine-glow: rgba(255, 90, 38, 0.44);
+    --accent-tangerine-soft: rgba(255, 90, 38, 0.15);
+
+    --accent-aqua: #20e6d2;
+    --accent-aqua-text: #20e6d2;
+    --accent-aqua-rim: #009c8d;
+    --accent-aqua-glow: rgba(32, 230, 210, 0.42);
+    --accent-aqua-soft: rgba(32, 230, 210, 0.14);
+
+    --accent-gold: #ffd13b;
+    --accent-gold-text: #ffd13b;
+    --accent-gold-rim: #b98900;
+    --accent-gold-glow: rgba(255, 209, 59, 0.42);
+
+    --accent-coral: #ff6b7a;
+    --accent-coral-text: #ff7c89;
+    --accent-coral-rim: #be2f3f;
+    --accent-coral-glow: rgba(255, 107, 122, 0.42);
+
+    --shadow-3d-panel:
+      0 1px 0 var(--bevel-top) inset,
+      0 18px 40px -12px rgba(0, 0, 0, 0.72),
+      0 6px 0 0 #070a09;
+    --shadow-3d-modal:
+      0 1px 0 rgba(255, 255, 255, 0.12) inset,
+      0 32px 70px -16px rgba(0, 0, 0, 0.85),
+      0 0 0 1px var(--border-strong),
+      0 0 42px -8px var(--accent-lime-glow);
+
+    --pool-lime: rgba(200, 255, 46, 0.11);
+    --pool-tangerine: rgba(255, 90, 38, 0.11);
+    --pool-aqua: rgba(32, 230, 210, 0.09);
+
+    --font-display: 'Unbounded', system-ui, sans-serif;
+    --font-body: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-body);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    overflow-x: clip;
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  /* Soft dark depth shadow + subtle noticeable glow on bold text site-wide */
+  strong,
+  b,
+  h1,
+  h2,
+  h3,
+  .font-semibold,
+  .font-bold,
+  .font-extrabold,
+  .font-black {
+    text-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.82),
+      0 0 14px rgba(200, 255, 46, 0.22);
+  }
+
+  /* Keep dark-ink labels inside bright solid buttons/badges ultra-sharp */
+  .btn-3d-lime,
+  .btn-3d-tangerine,
+  .btn-3d-gold,
+  .btn-3d-aqua,
+  .btn-3d-danger,
+  .ink-sharp {
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.32);
+  }
+
+  .btn-3d-surface {
+    text-shadow:
+      0 2px 5px rgba(0, 0, 0, 0.72),
+      0 0 12px rgba(200, 255, 46, 0.18);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background-color: var(--accent-lime);
+    color: #0c0f0e;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--accent-lime);
+    outline-offset: 3px;
+  }
+}
+
+/* ============================================================
+   Provided Cinema Collage Background (Fixed Full-Viewport Layer)
+   Maintains exact aspect ratio, never repeats, never blocks interaction.
+   ============================================================ */
+@layer components {
+  .cinema-bg-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: url('/cinema-bg.jpg');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    transform: translateZ(0) scale(1.02);
+    contain: layout style paint;
+  }
+
+  .cinema-bg-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-color: rgba(9, 13, 13, 0.72);
+  }
+
+  /* ============================================================
+     Dedicated Asset-Backed Section Surfaces
+     (Using exact assets: bg-banner, bg-movie-series, bg-playlist, bg-inside)
+     ============================================================ */
+  .header-banner-bg {
+    position: relative;
+    isolation: isolate;
+    background-color: #0e1010;
+    box-shadow:
+      0 10px 34px -10px rgba(0, 0, 0, 0.85),
+      0 1px 0 rgba(255, 209, 59, 0.25) inset;
+  }
+
+  .footer-banner-bg::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    background-image: url('/bg-banner.jpg');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    filter: brightness(0.88) contrast(1.06);
+    transform: scale(1.02);
+    pointer-events: none;
+  }
+
+  /* Clipped wrapper for banner background without clipping dropdown menus */
+  .banner-clip {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    z-index: -1;
+    pointer-events: none;
+    contain: layout style paint;
+  }
+
+  .banner-clip-img {
+    position: absolute;
+    inset: 0;
+    background-image: url('/bg-banner.jpg');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    filter: brightness(0.92) contrast(1.06);
+    transform: translateZ(0) scale(1.02);
+  }
+
+  .banner-clip-scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      rgba(8, 10, 10, 0.36) 0%,
+      rgba(8, 10, 10, 0.56) 60%,
+      rgba(8, 10, 10, 0.68) 100%
+    );
+  }
+
+  .footer-banner-bg {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background-color: #0d1010;
+    box-shadow:
+      0 -10px 36px -14px rgba(0, 0, 0, 0.8),
+      0 1px 0 rgba(255, 209, 59, 0.22) inset;
+  }
+
+  .footer-banner-bg::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(
+      180deg,
+      rgba(10, 12, 12, 0.66) 0%,
+      rgba(8, 10, 10, 0.82) 100%
+    );
+    pointer-events: none;
+  }
+
+  .window-movies-bg {
+    background-color: #101212;
+    background-image:
+      linear-gradient(
+        135deg,
+        rgba(12, 16, 13, 0.62) 0%,
+        rgba(14, 18, 15, 0.48) 50%,
+        rgba(10, 12, 12, 0.68) 100%
+      ),
+      url('/bg-movie-series.jpg');
+    background-size: cover;
+    background-position: 24% center;
+    background-repeat: no-repeat;
+    box-shadow:
+      0 1px 0 rgba(200, 255, 46, 0.28) inset,
+      0 26px 56px -18px rgba(0, 0, 0, 0.84),
+      0 6px 0 0 #090c0b,
+      0 0 38px -14px var(--accent-lime-glow);
+  }
+
+  .window-series-bg {
+    background-color: #0e1314;
+    background-image:
+      linear-gradient(
+        135deg,
+        rgba(9, 16, 18, 0.62) 0%,
+        rgba(11, 18, 20, 0.48) 50%,
+        rgba(9, 14, 16, 0.68) 100%
+      ),
+      url('/bg-movie-series.jpg');
+    background-size: cover;
+    background-position: 76% center;
+    background-repeat: no-repeat;
+    box-shadow:
+      0 1px 0 rgba(32, 230, 210, 0.28) inset,
+      0 26px 56px -18px rgba(0, 0, 0, 0.84),
+      0 6px 0 0 #090c0b,
+      0 0 40px -14px var(--accent-aqua-glow);
+  }
+
+  /* Consistent subtle blur across EVERY Playlist background instance */
+  .window-playlist-bg,
+  .window-playlist-hero-bg {
+    position: relative;
+    isolation: isolate;
+    background-color: #141918;
+  }
+
+  .playlist-bg-layer {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  .playlist-bg-layer-img {
+    position: absolute;
+    inset: 0;
+    background-image: url('/bg-playlist.jpg');
+    background-size: cover;
+    background-position: center 46%;
+    background-repeat: no-repeat;
+    filter: brightness(0.84) contrast(1.06);
+    transform: translateZ(0) scale(1.02);
+  }
+
+  .playlist-bg-layer-scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      145deg,
+      rgba(11, 16, 15, 0.78) 0%,
+      rgba(14, 20, 19, 0.68) 55%,
+      rgba(10, 14, 13, 0.82) 100%
+    );
+  }
+
+  /* Reuses preloaded /cinema-bg.jpg (eliminates duplicate 1.31 MB bg-playlist-window.jpg download) */
+  .playlist-window-bg-img {
+    position: absolute;
+    inset: 0;
+    background-image: url('/cinema-bg.jpg');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    filter: brightness(0.86) contrast(1.06) saturate(1.06);
+    transform: translateZ(0) scale(1.02);
+  }
+
+  .playlist-window-bg-scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      115deg,
+      rgba(10, 15, 14, 0.74) 0%,
+      rgba(12, 18, 17, 0.56) 55%,
+      rgba(10, 15, 14, 0.74) 100%
+    );
+  }
+
+  .window-inside-hero-bg {
+    background-color: #180d0e;
+    background-image:
+      linear-gradient(
+        105deg,
+        rgba(16, 8, 9, 0.84) 0%,
+        rgba(24, 10, 12, 0.62) 52%,
+        rgba(12, 8, 10, 0.82) 100%
+      ),
+      url('/bg-inside.jpg');
+    background-size: cover;
+    background-position: center 40%;
+    background-repeat: no-repeat;
+  }
+
+  .window-inside-bar-bg {
+    background-color: #180d0e;
+    background-image:
+      linear-gradient(
+        90deg,
+        rgba(14, 9, 10, 0.88) 0%,
+        rgba(24, 11, 13, 0.78) 50%,
+        rgba(14, 9, 10, 0.88) 100%
+      ),
+      url('/bg-inside.jpg');
+    background-size: cover;
+    background-position: center 68%;
+    background-repeat: no-repeat;
+  }
+
+  .window-inside-item-bg {
+    background-color: #180e10;
+    background-image:
+      linear-gradient(
+        105deg,
+        rgba(16, 11, 12, 0.9) 0%,
+        rgba(26, 13, 15, 0.82) 60%,
+        rgba(15, 11, 12, 0.92) 100%
+      ),
+      url('/bg-inside.jpg');
+    background-size: cover;
+    background-position: 35% 60%;
+    background-repeat: no-repeat;
+  }
+
+  .window-inside-empty-bg {
+    background-color: #180d0e;
+    background-image:
+      linear-gradient(
+        180deg,
+        rgba(14, 8, 10, 0.72) 0%,
+        rgba(20, 10, 12, 0.8) 100%
+      ),
+      url('/bg-inside.jpg');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+
+  /* Discovery & History top navigation stage using exact /bg-banner.jpg asset */
+  .discover-nav-banner-bg {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background-color: #0b0e0e;
+    box-shadow:
+      0 1px 0 rgba(255, 209, 59, 0.28) inset,
+      0 22px 48px -16px rgba(0, 0, 0, 0.88),
+      0 6px 0 0 #070a09;
+  }
+
+  .discover-nav-banner-bg::before {
+    content: '';
+    position: absolute;
+    inset: -12%;
+    z-index: -2;
+    background-image: url('/bg-banner.jpg');
+    background-size: cover;
+    background-position: center 50%;
+    background-repeat: no-repeat;
+    transform: scale(1.18);
+    pointer-events: none;
+  }
+
+  .discover-nav-banner-bg::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(
+      180deg,
+      rgba(8, 10, 10, 0.36) 0%,
+      rgba(8, 11, 11, 0.56) 55%,
+      rgba(8, 10, 10, 0.48) 100%
+    );
+    pointer-events: none;
+  }
+
+  /* Main Suggestor window using exact /bg-inside.jpg asset */
+  .suggestor-inside-bg {
+    position: relative;
+    isolation: isolate;
+    background-color: #180d0e;
+    background-image:
+      linear-gradient(
+        118deg,
+        rgba(14, 7, 9, 0.74) 0%,
+        rgba(22, 10, 12, 0.54) 48%,
+        rgba(10, 7, 8, 0.76) 100%
+      ),
+      url('/bg-inside.jpg');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    box-shadow:
+      0 1px 0 rgba(255, 209, 59, 0.26) inset,
+      0 28px 60px -18px rgba(0, 0, 0, 0.9),
+      0 6px 0 0 #070a09,
+      0 0 46px -14px rgba(255, 90, 38, 0.42);
+  }
+
+  /* Upgraded Starting Title empty stage using exact /cinema-bg.jpg collage */
+  .starting-title-stage-bg {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background-color: #0e1415;
+    background-image:
+      radial-gradient(circle at 22% 30%, rgba(200, 255, 46, 0.18), transparent 46%),
+      radial-gradient(circle at 78% 70%, rgba(32, 230, 210, 0.18), transparent 46%),
+      linear-gradient(
+        180deg,
+        rgba(9, 13, 14, 0.68) 0%,
+        rgba(11, 16, 17, 0.78) 100%
+      ),
+      url('/cinema-bg.jpg');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.14) inset,
+      0 28px 60px -18px rgba(0, 0, 0, 0.88),
+      0 6px 0 0 #070a09,
+      0 0 42px -14px rgba(32, 230, 210, 0.32);
+  }
+
+  /* Unified background matching the "Total Watched" card for all 4 statistics windows */
+  .stat-window-unified {
+    background-color: #180e10;
+    background-image:
+      linear-gradient(
+        130deg,
+        rgba(18, 11, 13, 0.84) 0%,
+        rgba(28, 13, 15, 0.72) 55%,
+        rgba(14, 10, 12, 0.88) 100%
+      ),
+      url('/bg-inside.jpg');
+    background-size: cover;
+    background-position: 35% 60%;
+    background-repeat: no-repeat;
+    border: 2px solid rgba(255, 209, 59, 0.52);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.13) inset,
+      0 6px 0 0 #070a09,
+      0 20px 42px -14px rgba(0, 0, 0, 0.86),
+      0 0 28px -12px rgba(255, 209, 59, 0.38);
+  }
+
+  /* Rich cinematic backdrop for Lifetime Insights panels */
+  .insights-cinema-bg {
+    background-color: #0f1516;
+    background-image:
+      radial-gradient(circle at 12% 14%, rgba(200, 255, 46, 0.12), transparent 44%),
+      radial-gradient(circle at 88% 84%, rgba(32, 230, 210, 0.12), transparent 46%),
+      linear-gradient(
+        145deg,
+        rgba(11, 15, 16, 0.86) 0%,
+        rgba(15, 20, 21, 0.78) 55%,
+        rgba(10, 14, 15, 0.9) 100%
+      ),
+      url('/bg-movie-series.jpg');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    border: 2px solid rgba(77, 103, 96, 0.85);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.11) inset,
+      0 22px 48px -16px rgba(0, 0, 0, 0.86),
+      0 6px 0 0 #070a09;
+  }
+
+  /* Elevated cinematic search bar shell inside Suggestor */
+  .search-console-3d {
+    background: linear-gradient(
+      180deg,
+      rgba(12, 18, 17, 0.95) 0%,
+      rgba(8, 12, 12, 0.97) 100%
+    );
+    border: 2px solid rgba(255, 209, 59, 0.62);
+    border-radius: 20px;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.12) inset,
+      0 6px 0 0 #050808,
+      0 18px 40px -12px rgba(0, 0, 0, 0.88),
+      0 0 32px -10px rgba(255, 209, 59, 0.42);
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+  }
+
+  .search-console-3d:hover {
+    border-color: rgba(255, 209, 59, 0.88);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.16) inset,
+      0 7px 0 0 #050808,
+      0 22px 44px -12px rgba(0, 0, 0, 0.92),
+      0 0 38px -8px rgba(255, 209, 59, 0.56);
+  }
+
+  .search-console-3d:focus-within {
+    border-color: var(--accent-lime);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.18) inset,
+      0 7px 0 0 #050808,
+      0 22px 46px -10px rgba(0, 0, 0, 0.94),
+      0 0 0 3px var(--accent-lime-soft),
+      0 0 42px -6px var(--accent-lime-glow);
+  }
+
+  /* Sleek animated quote showcase bar */
+  .quote-stage {
+    background-color: rgba(11, 16, 16, 0.88);
+    border: 2px solid rgba(200, 255, 46, 0.42);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.14) inset,
+      0 8px 0 0 #070b0a,
+      0 28px 66px -18px rgba(0, 0, 0, 0.9),
+      0 0 50px -16px var(--accent-lime-glow);
+  }
+
+  /* Continuous GPU-accelerated cinematic beam & particle animations for Quotes */
+  .quote-beam-a {
+    position: absolute;
+    inset: -35% -15%;
+    pointer-events: none;
+    background: conic-gradient(
+      from 110deg at 20% 25%,
+      transparent 0deg,
+      rgba(200, 255, 46, 0.13) 24deg,
+      transparent 56deg,
+      transparent 190deg,
+      rgba(32, 230, 210, 0.11) 225deg,
+      transparent 265deg
+    );
+    animation: quoteBeamSweep 24s ease-in-out infinite alternate;
+    transform: translateZ(0);
+    will-change: transform;
+  }
+
+  .quote-beam-b {
+    position: absolute;
+    inset: -25%;
+    pointer-events: none;
+    background: radial-gradient(
+      ellipse at 78% 72%,
+      rgba(255, 90, 38, 0.16) 0%,
+      transparent 48%
+    );
+    opacity: 0.85;
+  }
+
+  .quote-film-grain {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.018) 0px,
+      rgba(255, 255, 255, 0.018) 1px,
+      transparent 1px,
+      transparent 14px
+    );
+  }
+
+  .quote-particle {
+    position: absolute;
+    border-radius: 9999px;
+    pointer-events: none;
+    animation: quoteFloatDust linear infinite;
+    will-change: transform, opacity;
+  }
+
+  @keyframes quoteBeamSweep {
+    0% {
+      transform: rotate(-8deg) scale(1);
+    }
+    100% {
+      transform: rotate(10deg) scale(1.06);
+    }
+  }
+
+  @keyframes quoteFloatDust {
+    0% {
+      transform: translate3d(0, 12px, 0) scale(0.75);
+      opacity: 0;
+    }
+    20% {
+      opacity: 0.78;
+    }
+    80% {
+      opacity: 0.55;
+    }
+    100% {
+      transform: translate3d(18px, -78px, 0) scale(1.1);
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .quote-beam-a,
+    .quote-beam-b,
+    .quote-film-grain,
+    .quote-particle {
+      animation: none !important;
+    }
+  }
+
+  /* Bold glowing 3D divider bar below the quote */
+  .reel-divider-3d {
+    position: relative;
+    background: linear-gradient(
+      90deg,
+      rgba(20, 26, 24, 0.94) 0%,
+      rgba(28, 36, 33, 0.96) 50%,
+      rgba(20, 26, 24, 0.94) 100%
+    );
+    border: 2px solid var(--accent-lime);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.16) inset,
+      0 6px 0 0 #090d0c,
+      0 0 28px -6px var(--accent-lime-glow),
+      0 14px 36px -12px rgba(0, 0, 0, 0.82);
+  }
+
+  html,
+  body {
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .clean-scroll,
+  .poster-scroller {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Clean scrollbarless scrollable containers (scrolling remains fully functional) */
+  .clean-scroll {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .clean-scroll::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  /* Cinematic subtle textured surfaces (replaces flat black fills) */
+  .surface-cinematic {
+    background-color: var(--bg-surface);
+    background-image:
+      radial-gradient(circle at 18% 12%, rgba(200, 255, 46, 0.08), transparent 46%),
+      radial-gradient(circle at 86% 88%, rgba(32, 230, 210, 0.08), transparent 48%),
+      radial-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 18px 18px;
+  }
+
+  .surface-inset-textured {
+    background-color: var(--bg-inset);
+    background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+    background-size: 14px 14px;
+  }
+
+  .studio-backdrop {
+    position: relative;
+    z-index: 1;
+    background-color: transparent;
+  }
+
+  /* Ensure header banner contrast even in light mode */
+  .header-banner-bg .font-display,
+  .footer-banner-bg .font-display,
+  .header-banner-bg strong,
+  .footer-banner-bg strong {
+    text-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.92),
+      0 0 14px rgba(200, 255, 46, 0.24);
+  }
+
+  /* Subtle dark-theme text clarity inside asset-backed windows */
+  .window-movies-bg,
+  .window-series-bg,
+  .window-playlist-bg,
+  .window-playlist-hero-bg,
+  .window-inside-hero-bg,
+  .window-inside-bar-bg,
+  .window-inside-item-bg,
+  .window-inside-empty-bg,
+  .footer-banner-bg {
+    color: #f6f2e8;
+  }
+
+  .window-movies-bg h2,
+  .window-series-bg h2,
+  .window-playlist-hero-bg h1,
+  .window-inside-hero-bg h1,
+  .window-playlist-bg h2,
+  .window-inside-empty-bg h2 {
+    color: #f6f2e8;
+    text-shadow:
+      0 3px 10px rgba(0, 0, 0, 0.92),
+      0 0 20px rgba(200, 255, 46, 0.3);
+  }
+
+  .window-series-bg h2 {
+    text-shadow:
+      0 3px 10px rgba(0, 0, 0, 0.92),
+      0 0 22px rgba(32, 230, 210, 0.36);
+  }
+
+  .window-inside-hero-bg h1 {
+    text-shadow:
+      0 3px 12px rgba(0, 0, 0, 0.94),
+      0 0 22px rgba(255, 90, 38, 0.32);
+  }
+
+  /* Subtle architectural grid floor lines for editorial cinema studio feel */
+  .studio-grid {
+    background-image:
+      linear-gradient(to right, var(--border-crisp) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--border-crisp) 1px, transparent 1px);
+    background-size: 64px 64px;
+    opacity: 0.14;
+  }
+
+  /* Quote concise uppercase editorial styling */
+  .quote-editorial-caps {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    word-spacing: 0.14em;
+  }
+
+  /* ============================================================
+     Dimensional 3D Surfaces & Tactile Buttons
+     Inside @layer components so Tailwind fixed/absolute/spacing utilities ALWAYS win.
+     ============================================================ */
+  .panel-3d {
+    background-color: var(--bg-surface);
+    background-image:
+      radial-gradient(circle at 12% 10%, rgba(200, 255, 46, 0.06), transparent 44%),
+      radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+    background-size: 100% 100%, 18px 18px;
+    border: 1.5px solid var(--border-crisp);
+    box-shadow: var(--shadow-3d-panel);
+  }
+
+  .panel-3d-elevated {
+    background-color: var(--bg-elevated);
+    background-image:
+      radial-gradient(circle at 88% 8%, rgba(32, 230, 210, 0.08), transparent 46%),
+      radial-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+    background-size: 100% 100%, 18px 18px;
+    border: 1.5px solid var(--border-strong);
+    box-shadow: var(--shadow-3d-modal);
+  }
+
+  .btn-3d {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    border-radius: 14px;
+    border: 2px solid #0c0f0e;
+    cursor: pointer;
+    user-select: none;
+    transition:
+      transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+}
+
+.btn-3d:disabled {
+  cursor: not-allowed;
+  transform: none !important;
+  filter: saturate(0.35);
+}
+
+.btn-3d-lime {
+  background-color: var(--accent-lime);
+  color: #0c0f0e;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.65) inset,
+    0 4px 0 0 var(--accent-lime-rim),
+    0 10px 24px -6px var(--accent-lime-glow);
+}
+
+.btn-3d-lime:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background-color: #d7ff5b;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.85) inset,
+    0 6px 0 0 var(--accent-lime-rim),
+    0 16px 34px -4px var(--accent-lime-glow);
+}
+
+.btn-3d-lime:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.45) inset,
+    0 2px 0 0 var(--accent-lime-rim),
+    0 6px 14px -4px var(--accent-lime-glow);
+}
+
+.btn-3d-tangerine {
+  background-color: var(--accent-tangerine);
+  color: #0c0f0e;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.4) inset,
+    0 4px 0 0 var(--accent-tangerine-rim),
+    0 10px 24px -6px var(--accent-tangerine-glow);
+}
+
+.btn-3d-tangerine:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background-color: #ff7145;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.55) inset,
+    0 6px 0 0 var(--accent-tangerine-rim),
+    0 16px 34px -4px var(--accent-tangerine-glow);
+}
+
+.btn-3d-tangerine:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    0 2px 0 0 var(--accent-tangerine-rim),
+    0 6px 14px -4px var(--accent-tangerine-glow);
+}
+
+.btn-3d-gold {
+  background-color: var(--accent-gold);
+  color: #0c0f0e;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.65) inset,
+    0 4px 0 0 #a37800,
+    0 10px 24px -6px var(--accent-gold-glow);
+}
+
+.btn-3d-gold:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background-color: #ffde6b;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.85) inset,
+    0 6px 0 0 #a37800,
+    0 16px 34px -4px var(--accent-gold-glow);
+}
+
+.btn-3d-gold:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    0 2px 0 0 #a37800,
+    0 6px 14px -4px var(--accent-gold-glow);
+}
+
+.btn-3d-aqua {
+  background-color: var(--accent-aqua);
+  color: #0c0f0e;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.55) inset,
+    0 4px 0 0 var(--accent-aqua-rim),
+    0 10px 24px -6px var(--accent-aqua-glow);
+}
+
+.btn-3d-aqua:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background-color: #4bf3e2;
+  box-shadow:
+    0 6px 0 0 var(--accent-aqua-rim),
+    0 16px 34px -4px var(--accent-aqua-glow);
+}
+
+.btn-3d-aqua:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    0 2px 0 0 var(--accent-aqua-rim),
+    0 6px 14px -4px var(--accent-aqua-glow);
+}
+
+.btn-3d-surface {
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
+  box-shadow:
+    0 1px 0 var(--bevel-top) inset,
+    0 4px 0 0 var(--border-strong);
+}
+
+.btn-3d-surface:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--accent-lime);
+  box-shadow:
+    0 1px 0 var(--bevel-top) inset,
+    0 6px 0 0 var(--border-strong),
+    0 10px 22px -6px var(--accent-lime-glow);
+}
+
+.btn-3d-surface:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    0 1px 0 var(--bevel-top) inset,
+    0 2px 0 0 var(--border-strong);
+}
+
+.btn-3d-danger {
+  background-color: #e63946;
+  color: #ffffff;
+  border-color: #0c0f0e;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.35) inset,
+    0 4px 0 0 #8a1620,
+    0 10px 22px -6px rgba(230, 57, 70, 0.45);
+}
+
+.btn-3d-danger:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background-color: #f24c58;
+  box-shadow:
+    0 6px 0 0 #8a1620,
+    0 14px 28px -4px rgba(230, 57, 70, 0.55);
+}
+
+.btn-3d-danger:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 0 #8a1620;
+}
+
+/* ============================================================
+   Dimensional Inputs
+   ============================================================ */
+.input-3d {
+  width: 100%;
+  background-color: var(--bg-inset);
+  color: var(--ink-primary);
+  border: 2px solid var(--border-crisp);
+  border-radius: 12px;
+  padding: 0.78rem 1rem;
+  font-family: var(--font-body);
+  font-size: 0.96rem;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) inset;
+  transition:
+    border-color 150ms ease,
+    box-shadow 180ms ease,
+    background-color 150ms ease;
+}
+
+.input-3d::placeholder {
+  color: var(--ink-muted);
+}
+
+.input-3d:focus {
+  outline: none;
+  border-color: var(--accent-lime);
+  box-shadow:
+    0 0 0 3px var(--accent-lime-soft),
+    0 0 18px -2px var(--accent-lime-glow);
+}
+
+/* ============================================================
+   Moving Film-Strip Sprocket Rails
+   ============================================================ */
+.film-sprockets {
+  height: 18px;
+  background-color: var(--bg-inset);
+  border-top: 1.5px solid var(--border-crisp);
+  border-bottom: 1.5px solid var(--border-crisp);
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0 14px,
+    var(--border-strong) 14px 28px
+  );
+  background-size: 42px 8px;
+  background-repeat: repeat-x;
+  background-position: 0 center;
+}
+
+.film-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: film-marquee 38s linear infinite;
+}
+
+.film-marquee-track-reverse {
+  display: flex;
+  width: max-content;
+  animation: film-marquee-rev 46s linear infinite;
+}
+
+@keyframes film-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes film-marquee-rev {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+/* ============================================================
+   Custom Cinema Reel & Shimmer Skeletons
+   ============================================================ */
+@keyframes shimmer-sweep {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-cinema {
+  background: linear-gradient(
+    110deg,
+    var(--bg-surface) 25%,
+    var(--bg-elevated) 48%,
+    var(--bg-surface) 75%
+  );
+  background-size: 220% 100%;
+  animation: shimmer-sweep 1.55s ease-in-out infinite;
+  border: 1.5px solid var(--border-crisp);
+}
+
+@keyframes spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-reel {
+  animation: spin-slow 4.5s linear infinite;
+}
+
+/* Smooth GPU-composited 3D floating & breathing motion */
+@keyframes float-3d-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-6deg);
+  }
+  50% {
+    transform: translate3d(4px, -10px, 0) rotate(2deg);
+  }
+}
+
+@keyframes float-3d-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(6deg);
+  }
+  50% {
+    transform: translate3d(-5px, -12px, 0) rotate(-2deg);
+  }
+}
+
+@keyframes glow-breathe {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes bar-shine {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.float-3d-a {
+  animation: float-3d-a 6.5s ease-in-out infinite;
+}
+
+.float-3d-b {
+  animation: float-3d-b 7.8s ease-in-out infinite;
+}
+
+.glow-breathe {
+  animation: glow-breathe 5.2s ease-in-out infinite;
+}
+
+.perspective-scene {
+  perspective: 1100px;
+}
+
+/* ============================================================
+   Horizontal Poster Scroller (Clean scrollbar hiding with tactile rail)
+   ============================================================ */
+.poster-scroller {
+  display: flex;
+  gap: 1.65rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding: 1.5rem 1.25rem 2.75rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent-lime) var(--bg-inset);
+}
+
+.poster-scroller::-webkit-scrollbar {
+  height: 8px;
+}
+
+.poster-scroller::-webkit-scrollbar-track {
+  background: var(--bg-inset);
+  border-radius: 999px;
+  border: 1px solid var(--border-crisp);
+}
+
+.poster-scroller::-webkit-scrollbar-thumb {
+  background: var(--accent-lime);
+  border-radius: 999px;
+  border: 1.5px solid #0c0f0e;
+}
+
+.poster-scroller-aqua {
+  scrollbar-color: var(--accent-aqua) var(--bg-inset);
+}
+
+.poster-scroller-aqua::-webkit-scrollbar-thumb {
+  background: var(--accent-aqua);
+}
+
+/* Dimensional extrusion shadow + subtle glow for display headlines */
+.headline-extrude {
+  text-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.88),
+    3px 3px 0 rgba(12, 18, 17, 0.85),
+    0 0 22px rgba(200, 255, 46, 0.34);
+}
+
+/* Skip to content accessibility link */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 1rem;
+  z-index: 9999;
+  padding: 0.75rem 1.25rem;
+  background: var(--accent-lime);
+  color: #0c0f0e;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 0.85rem;
+  border: 2px solid #0c0f0e;
+  border-radius: 12px;
+  box-shadow: 0 4px 0 0 #0c0f0e;
+  transition: top 150ms ease;
+}
+
+.skip-link:focus {
+  top: 1rem;
+}
+
+/* ============================================================
+   Reduced Motion Respect
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .film-marquee-track,
+  .film-marquee-track-reverse,
+  .skeleton-cinema,
+  .spin-reel,
+  .float-3d-a,
+  .float-3d-b,
+  .glow-breathe {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================
+   Clean Print Stylesheet (Tailored for Printing Playlists)
+   ============================================================ */
+@media print {
+  @page {
+    margin: 16mm;
+    size: auto;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: 'DM Sans', Arial, sans-serif !important;
+  }
+
+  .studio-backdrop {
+    background: #ffffff !important;
+    background-image: none !important;
+  }
+
+  .cinema-bg-layer,
+  .cinema-bg-scrim,
+  .no-print,
+  header,
+  footer,
+  .skip-link,
+  .floating-ui {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-playlist-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .print-playlist-item {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+    border: 1px solid #222222 !important;
+    border-radius: 6px !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin-bottom: 10px !important;
+    padding: 10px 14px !important;
+    transform: none !important;
+  }
+
+  .print-rank-badge {
+    background: #000000 !important;
+    color: #ffffff !important;
+    box-shadow: none !important;
+  }
+
+  .print-poster {
+    width: 44px !important;
+    height: 66px !important;
+    box-shadow: none !important;
+    border: 1px solid #cccccc !important;
+  }
+}
+
+.print-only {
+  display: none;
+}

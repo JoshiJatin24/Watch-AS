@@ -1,0 +1,12 @@
+# Supabase Edge Function configuration for WATCH AS
+# Deploy with:
+#   npx supabase functions deploy tmdb-proxy
+#   npx supabase functions deploy fetch-news
+
+[functions.tmdb-proxy]
+verify_jwt = true
+
+# fetch-news validates EITHER a Supabase JWT (manual user call)
+# OR x-cron-secret (scheduled pg_cron job) internally inside the Edge Function.
+[functions.fetch-news]
+verify_jwt = false
