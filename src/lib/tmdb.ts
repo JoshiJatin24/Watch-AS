@@ -1093,8 +1093,18 @@ interface RawCombinedCrewCredit extends RawMovieResult, RawTvResult {
 }
 
 interface RawCombinedCreditsResponse {
+  id?: number;
   cast?: RawCombinedCastCredit[];
   crew?: RawCombinedCrewCredit[];
+}
+
+function normalizePersonNameForCompare(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export async function searchTmdbPeople(
@@ -1103,7 +1113,7 @@ export async function searchTmdbPeople(
 ): Promise<TmdbPersonSearchItem[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
-  const cacheKey = `search:person:${trimmed.toLowerCase()}`;
+  const cacheKey = `search:person:v2:${trimmed.toLowerCase()}`;
   const cached = getCached<TmdbPersonSearchItem[]>(cacheKey);
   if (cached) return cached;
 
@@ -1113,6 +1123,7 @@ export async function searchTmdbPeople(
     signal
   );
 
+  const normQuery = normalizePersonNameForCompare(trimmed);
   const items: TmdbPersonSearchItem[] = (data.results || [])
     .filter((p) => p && p.id && p.name)
     .map((p) => ({
@@ -1125,7 +1136,14 @@ export async function searchTmdbPeople(
         .map((k) => k.title || k.name || '')
         .filter(Boolean)
         .slice(0, 3),
-    }));
+    }))
+    .sort((a, b) => {
+      // Strongly prefer exact name matches so namesakes never outrank the intended actor/director
+      const aExact = normalizePersonNameForCompare(a.name) === normQuery ? 1 : 0;
+      const bExact = normalizePersonNameForCompare(b.name) === normQuery ? 1 : 0;
+      if (aExact !== bExact) return bExact - aExact;
+      return b.popularity - a.popularity;
+    });
 
   setCached(cacheKey, items);
   return items;
@@ -1158,28 +1176,87 @@ export async function fetchPersonDetails(
   return details;
 }
 
-const SKIP_TV_GENRES = new Set([10767, 10763, 10764]); // Talk, News, Reality
+const SKIP_NONFICTION_GENRES = new Set([99, 10767, 10763, 10764]); // Documentary, Talk, News, Reality
 
-function isSelfCredit(character: string | undefined): boolean {
+function isVoiceCredit(character: string | undefined): boolean {
   if (!character) return false;
-  const c = character.toLowerCase().trim();
-  return (
-    c === 'self' ||
-    c === 'himself' ||
-    c === 'herself' ||
-    c.startsWith('self ') ||
-    c.startsWith('himself ') ||
-    c.startsWith('herself ') ||
-    c.includes('(archive footage)') ||
-    c.includes('uncredited')
-  );
+  return /\(\s*voice\s*\)/i.test(character);
+}
+
+function isNonActingSelfCredit(
+  character: string | undefined,
+  personName?: string
+): boolean {
+  if (!character) return false;
+  const raw = character.toLowerCase().trim();
+  if (!raw) return false;
+
+  // Reject archive / stock footage / uncredited / non-role mentions
+  if (
+    raw.includes('archive footage') ||
+    raw.includes('stock footage') ||
+    raw.includes('(archive') ||
+    raw.includes('uncredited') ||
+    raw.includes('special thanks') ||
+    raw.includes('in memory') ||
+    raw.includes('archival')
+  ) {
+    return true;
+  }
+
+  // Strip trailing parenthetical qualifiers like "(host)" or "(guest)" while preserving "(voice)" check
+  const cleaned = raw
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (
+    cleaned === 'self' ||
+    cleaned === 'himself' ||
+    cleaned === 'herself' ||
+    cleaned === 'themselves' ||
+    cleaned === 'host' ||
+    cleaned === 'co host' ||
+    cleaned === 'judge' ||
+    cleaned === 'presenter' ||
+    cleaned === 'anchor' ||
+    cleaned === 'contestant' ||
+    cleaned === 'panelist' ||
+    cleaned === 'guest' ||
+    cleaned === 'special guest' ||
+    cleaned === 'special appearance' ||
+    cleaned === 'guest appearance' ||
+    cleaned === 'cameo' ||
+    cleaned === 'thanks' ||
+    cleaned.startsWith('self ') ||
+    cleaned.startsWith('himself ') ||
+    cleaned.startsWith('herself ') ||
+    cleaned.startsWith('themselves ') ||
+    cleaned.startsWith('host ') ||
+    cleaned.startsWith('judge ')
+  ) {
+    return true;
+  }
+
+  // Filter out self-named documentary/cameo entries (e.g. character: "Akshay Kumar")
+  if (personName) {
+    const normPerson = normalizePersonNameForCompare(personName);
+    if (normPerson && cleaned === normPerson) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export async function fetchPersonCombinedCredits(
   id: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  personName?: string
 ): Promise<PersonCreditItem[]> {
-  const cacheKey = `person:credits:${id}`;
+  const nameKey = personName ? normalizePersonNameForCompare(personName) : '';
+  const cacheKey = `person:credits:v2:${id}:${nameKey}`;
   const cached = getCached<PersonCreditItem[]>(cacheKey);
   if (cached) return cached;
 
@@ -1189,18 +1266,30 @@ export async function fetchPersonCombinedCredits(
     signal
   );
 
+  // Guard strictly against mismatched person ID responses
+  if (typeof data.id === 'number' && data.id !== id) {
+    throw new TmdbApiError(
+      'TMDB returned filmography data for a different person ID.',
+      502,
+      'invalid_response',
+      'PERSON_ID_MISMATCH'
+    );
+  }
+
   const byKey = new Map<string, PersonCreditItem>();
 
   const upsert = (
     raw: RawCombinedCastCredit | RawCombinedCrewCredit,
     role: 'director' | 'actor' | 'creator',
-    extra: { character?: string; job?: string }
+    extra: { character?: string; job?: string; isVoice?: boolean }
   ) => {
     const mediaType = raw.media_type;
     if (mediaType !== 'movie' && mediaType !== 'tv') return;
-    if (!raw.id) return;
+    if (!raw.id || !Number.isInteger(raw.id) || raw.id <= 0) return;
+
     const genreIds = raw.genre_ids || [];
-    if (mediaType === 'tv' && genreIds.some((g) => SKIP_TV_GENRES.has(g))) return;
+    // Skip documentaries, talk shows, news, and reality appearances so only genuine movies/series appear
+    if (genreIds.some((g) => SKIP_NONFICTION_GENRES.has(g))) return;
 
     const item =
       mediaType === 'movie'
@@ -1208,6 +1297,8 @@ export async function fetchPersonCombinedCredits(
         : normalizeTv(raw as RawTvResult);
 
     if (!item.title || item.title.startsWith('Untitled')) return;
+
+    // Require either a poster or meaningful community record to filter out bogus stub entries
     const voteCount = item.vote_count || 0;
     const voteAvg = item.vote_average || 0;
     const pop = typeof raw.popularity === 'number' ? raw.popularity : 0;
@@ -1229,6 +1320,7 @@ export async function fetchPersonCombinedCredits(
       if (!existing.roles.includes(role)) existing.roles.push(role);
       if (!existing.character && extra.character) existing.character = extra.character;
       if (!existing.job && extra.job) existing.job = extra.job;
+      if (extra.isVoice) existing.isVoice = true;
       if (relevanceScore > existing.relevanceScore) {
         existing.relevanceScore = relevanceScore;
       }
@@ -1238,6 +1330,8 @@ export async function fetchPersonCombinedCredits(
         roles: [role],
         character: extra.character,
         job: extra.job,
+        isVoice: extra.isVoice,
+        personId: id,
         popularity: pop,
         relevanceScore,
       });
@@ -1246,16 +1340,36 @@ export async function fetchPersonCombinedCredits(
 
   for (const crew of data.crew || []) {
     const job = (crew.job || '').trim();
-    if (job === 'Director') {
+    const dept = (crew.department || '').trim();
+    // Strictly allow directing/creator credits — never mix Producer, Thanks, Soundtrack, etc.
+    if (job === 'Director' && (!dept || dept === 'Directing')) {
       upsert(crew, 'director', { job });
-    } else if (job === 'Creator' || job === 'Series Director') {
+    } else if (
+      job === 'Creator' ||
+      (job === 'Series Director' && (!dept || dept === 'Directing'))
+    ) {
       upsert(crew, 'creator', { job });
     }
   }
 
   for (const cast of data.cast || []) {
-    if (isSelfCredit(cast.character)) continue;
-    upsert(cast, 'actor', { character: cast.character });
+    // Reject self/host/judge/archival/uncredited/self-name cameos
+    if (isNonActingSelfCredit(cast.character, personName)) continue;
+    // Skip zero-character entries without any episode/vote evidence on TV/movies
+    const trimmedChar = (cast.character || '').trim();
+    if (!trimmedChar && (cast.vote_count || 0) === 0 && !cast.poster_path) continue;
+    // Skip unverified 0-episode TV appearances if explicitly reported as 0
+    if (
+      cast.media_type === 'tv' &&
+      typeof cast.episode_count === 'number' &&
+      cast.episode_count <= 0
+    ) {
+      continue;
+    }
+    upsert(cast, 'actor', {
+      character: trimmedChar || undefined,
+      isVoice: isVoiceCredit(trimmedChar),
+    });
   }
 
   const list = Array.from(byKey.values()).sort(

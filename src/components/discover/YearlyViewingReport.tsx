@@ -362,7 +362,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
 
   const periodLabel =
     selectedMonth === 'all'
-      ? `All year · ${selectedYear}`
+      ? `All Year · ${selectedYear}`
       : `${MONTH_NAMES[selectedMonth]} ${selectedYear}`;
 
   const peakMonthTotal = Math.max(1, ...periodData.months.map((m) => m.total));
@@ -370,47 +370,47 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
   // Clean 4-card overview (Total Activity and Seasons Completed intentionally removed)
   const statItems = [
     {
-      label: 'Movies watched',
+      label: 'Movies Watched',
       value: periodData.uniqueMovies,
       icon: Film,
       accent: '#c8ff2e',
       rim: '#80b300',
       glow: 'rgba(200, 255, 46, 0.42)',
-      sub: periodData.uniqueMovies === 1 ? '1 unique film' : `${periodData.uniqueMovies} unique films`,
+      sub: periodData.uniqueMovies === 1 ? '1 Unique Film' : `${periodData.uniqueMovies} Unique Films`,
     },
     {
-      label: 'Series watched',
+      label: 'Series Watched',
       value: periodData.uniqueSeries,
       icon: Clapperboard,
       accent: '#20e6d2',
       rim: '#009c8d',
       glow: 'rgba(32, 230, 210, 0.42)',
-      sub: periodData.uniqueSeries === 1 ? '1 active series' : `${periodData.uniqueSeries} active series`,
+      sub: periodData.uniqueSeries === 1 ? '1 Active Series' : `${periodData.uniqueSeries} Active Series`,
     },
     {
-      label: 'Episodes watched',
+      label: 'Episodes Watched',
       value: periodData.episodesWatched,
       icon: Tv,
       accent: '#ffd13b',
       rim: '#b98900',
       glow: 'rgba(255, 209, 59, 0.42)',
-      sub: 'Logged episodes',
+      sub: 'Logged Episodes',
     },
     {
-      label: 'Watch time',
+      label: 'Watch Time',
       value: formatDurationCompact(periodData.totalMinutes),
       icon: Clock,
       accent: '#ff7a4d',
       rim: '#b83208',
       glow: 'rgba(255, 90, 38, 0.42)',
-      sub: `${periodData.activeDays} active ${periodData.activeDays === 1 ? 'day' : 'days'}`,
+      sub: `${periodData.activeDays} Active ${periodData.activeDays === 1 ? 'Day' : 'Days'}`,
     },
   ];
 
   return (
     <section
       ref={reportRef}
-      aria-label="Yearly viewing report"
+      aria-label="Yearly Viewing Report"
       className="insights-cinema-bg scroll-mt-24 rounded-[28px] sm:rounded-[32px] border-2 border-[#ffd13b]/55 p-4 sm:p-7 space-y-6 min-w-0 w-full overflow-hidden"
     >
       {/* Header & Controls */}
@@ -429,12 +429,12 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <p className="text-xs font-semibold tracking-[0.01em] text-[#ffd13b]">
-                Yearly viewing report
+                Yearly Viewing Report
               </p>
               {hiddenCount > 0 && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border border-[#ff5a26]/50 bg-[#22120e] text-[#ff9a73]">
                   <CalendarOff size={11} />
-                  {hiddenCount} hidden from calendar
+                  {hiddenCount} Hidden From Calendar
                 </span>
               )}
             </div>
@@ -448,7 +448,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
         <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 w-full lg:w-auto shrink-0">
           <div className="relative min-w-0">
             <label htmlFor="yearly-report-year" className="sr-only">
-              Select year
+              Select Year
             </label>
             <select
               id="yearly-report-year"
@@ -473,7 +473,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
 
           <div className="relative min-w-0">
             <label htmlFor="yearly-report-month" className="sr-only">
-              Select month
+              Select Month
             </label>
             <select
               id="yearly-report-month"
@@ -485,7 +485,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
               }}
               className="input-3d !py-2 !pl-3 !pr-8 !text-xs font-medium appearance-none cursor-pointer w-full sm:w-[152px] [color-scheme:dark]"
             >
-              <option value="all">All year</option>
+              <option value="all">All Year</option>
               {MONTH_NAMES.map((name, idx) => (
                 <option key={name} value={idx}>
                   {name}
@@ -509,7 +509,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
             className="btn-3d btn-3d-surface h-8 px-3 text-xs font-medium"
           >
             <ArrowLeft size={13} />
-            Back to all year ({selectedYear})
+            Back To All Year ({selectedYear})
           </button>
         </div>
       )}
@@ -530,14 +530,14 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
                 <EyeOff size={22} />
               </div>
               <p className="font-display font-black text-2xl sm:text-3xl text-[#f6f2e8] tracking-tight">
-                Not visible
+                Not Visible
               </p>
               <p className="text-xs sm:text-sm text-[#b7c7c0] max-w-md mx-auto leading-relaxed">
                 {selectedYear > currentYm.year ||
                 (selectedMonth !== 'all' &&
                   compareYm(selectedYear, selectedMonth, currentYm.year, currentYm.month) > 0)
-                  ? `Viewing records for ${periodLabel} are unavailable because this period has not occurred yet.`
-                  : `No calendar-visible viewing records are available for ${periodLabel}.`}
+                  ? `Viewing Records For ${periodLabel} Are Unavailable Because This Period Has Not Occurred Yet.`
+                  : `No Calendar-Visible Viewing Records Are Available For ${periodLabel}.`}
               </p>
             </div>
           ) : availability === 'no_activity' ? (
@@ -546,10 +546,10 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
                 <CalendarDays size={20} />
               </div>
               <p className="font-display font-bold text-lg text-[#f6f2e8]">
-                No recorded activity for {periodLabel}
+                No Recorded Activity For {periodLabel}
               </p>
               <p className="text-xs text-[#9fb2aa] max-w-md mx-auto">
-                This period falls within your active viewing timeline, with no visible calendar entries logged.
+                This Period Falls Within Your Active Viewing Timeline, With No Visible Calendar Entries Logged.
               </p>
             </div>
           ) : (
@@ -608,19 +608,19 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
                 })}
               </div>
 
-              {/* Lower Dashboard Row: Most watched series + Most watched genres */}
+              {/* Lower Dashboard Row: Most Watched Series + Most Watched Genres */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-w-0">
-                {/* Most watched series */}
+                {/* Most Watched Series */}
                 <div className="min-w-0 w-full overflow-hidden lg:col-span-5 rounded-2xl border-2 border-[#20e6d2]/45 bg-[#0b1414]/94 p-4 sm:p-5 flex flex-col gap-3.5">
                   <div className="flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-2 min-w-0">
                       <Tv size={16} className="text-[#20e6d2] shrink-0" />
                       <h3 className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] truncate">
-                        Most watched series
+                        Most Watched Series
                       </h3>
                     </div>
                     <span className="text-[11px] font-medium text-[#98aba2] shrink-0">
-                      Calendar only
+                      Calendar Only
                     </span>
                   </div>
 
@@ -643,8 +643,8 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
                           <span className="px-2 py-0.5 rounded-md border border-[#0c0f0e] bg-[#20e6d2] text-[#0c0f0e] font-bold ink-sharp">
                             {periodData.mostWatchedSeries.episodesCount}{' '}
                             {periodData.mostWatchedSeries.episodesCount === 1
-                              ? 'episode'
-                              : 'episodes'}
+                              ? 'Episode'
+                              : 'Episodes'}
                           </span>
                           <span className="text-[#ffd13b] font-bold">
                             {formatDurationCompact(
@@ -655,15 +655,15 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
                         <p className="text-[11px] text-[#9eb2aa]">
                           {periodData.mostWatchedSeries.seasons.size}{' '}
                           {periodData.mostWatchedSeries.seasons.size === 1
-                            ? 'season'
-                            : 'seasons'}{' '}
-                          watched in period
+                            ? 'Season'
+                            : 'Seasons'}{' '}
+                          Watched In Period
                         </p>
                       </div>
                     </div>
                   ) : (
                     <div className="rounded-xl border border-dashed border-[#2f4540] p-6 text-center text-xs text-[#98aba2]">
-                      No visible series episodes logged in {periodLabel}.
+                      No Visible Series Episodes Logged In {periodLabel}.
                     </div>
                   )}
 
@@ -676,7 +676,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
                         >
                           <span className="text-[#d6e2dc] truncate min-w-0">{s.title}</span>
                           <span className="font-mono-num text-[11px] font-bold text-[#20e6d2] shrink-0">
-                            {s.episodesCount} ep
+                            {s.episodesCount} Ep
                           </span>
                         </div>
                       ))}
@@ -684,23 +684,23 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
                   )}
                 </div>
 
-                {/* Most watched genres (strictly numerical descending) */}
+                {/* Most Watched Genres (Strictly Numerical Descending) */}
                 <div className="min-w-0 w-full overflow-hidden lg:col-span-7 rounded-2xl border-2 border-[#c8ff2e]/40 bg-[#0b1311]/94 p-4 sm:p-5 flex flex-col gap-3.5">
                   <div className="flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-2 min-w-0">
                       <Tag size={16} className="text-[#c8ff2e] shrink-0" />
                       <h3 className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] truncate">
-                        Most watched genres
+                        Most Watched Genres
                       </h3>
                     </div>
                     <span className="text-[11px] font-medium text-[#98aba2] shrink-0">
-                      Highest count first
+                      Highest Count First
                     </span>
                   </div>
 
                   {topGenres.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-[#2f4540] p-6 text-center text-xs text-[#98aba2]">
-                      Genre counts populate automatically from TMDB metadata for visible titles.
+                      Genre Counts Populate Automatically From TMDB Metadata For Visible Titles.
                     </div>
                   ) : (
                     <div className="space-y-2.5 min-w-0">
@@ -741,12 +741,12 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
                 </div>
               </div>
 
-              {/* 12-Month breakdown chart (All year mode) */}
+              {/* 12-Month Breakdown Chart (All Year Mode) */}
               {selectedMonth === 'all' && (
                 <div className="rounded-2xl border-2 border-[#2f4540] bg-[#0b1211]/94 p-4 sm:p-5 space-y-3.5 min-w-0 w-full overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                     <h3 className="font-display font-bold text-sm sm:text-base text-[#f6f2e8]">
-                      Monthly breakdown · {selectedYear}
+                      Monthly Breakdown · {selectedYear}
                     </h3>
                     <div className="flex items-center gap-3 text-[11px] font-medium">
                       <span className="inline-flex items-center gap-1.5 text-[#c8ff2e]">
@@ -766,7 +766,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
                         key={m.monthIndex}
                         type="button"
                         onClick={() => handleOpenMonth(m.monthIndex)}
-                        title={`${m.label} ${selectedYear}: ${m.movies} movies, ${m.episodes} episodes`}
+                        title={`${m.label} ${selectedYear}: ${m.movies} Movies, ${m.episodes} Episodes`}
                         className="flex flex-col items-center gap-1.5 group cursor-pointer min-w-0"
                       >
                         <span className="font-mono-num text-[10px] font-bold text-[#ffd13b] h-3.5 leading-none">

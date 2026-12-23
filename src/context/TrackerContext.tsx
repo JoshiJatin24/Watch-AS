@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type {
@@ -149,6 +150,49 @@ interface TrackerContextValue {
 
 const TrackerContext = createContext<TrackerContextValue | null>(null);
 
+const FETCH_PAGE_SIZE = 500;
+
+async function fetchAllUserRows<T extends { id: string }>(
+  table: 'episode_progress' | 'movie_watch_logs',
+  columns: string,
+  userId: string
+): Promise<{ data: T[]; error: { code?: string; message?: string } | null }> {
+  const allRows: T[] = [];
+  let from = 0;
+  let totalCount: number | null = null;
+
+  // Paginate deterministically by primary key so PostgREST's default 1,000-row cap
+  // NEVER silently truncates watched episodes, seasons, or watch logs after reload.
+  while (true) {
+    const query = supabase!
+      .from(table)
+      .select(columns, from === 0 ? { count: 'exact' } : undefined)
+      .eq('user_id', userId)
+      .order('id', { ascending: true })
+      .range(from, from + FETCH_PAGE_SIZE - 1);
+
+    const { data, error, count } = await query;
+    if (error) {
+      return { data: [], error };
+    }
+
+    if (from === 0 && typeof count === 'number') {
+      totalCount = count;
+    }
+
+    const batch = (data || []) as unknown as T[];
+    allRows.push(...batch);
+
+    if (batch.length === 0) break;
+    if (totalCount !== null && allRows.length >= totalCount) break;
+    if (totalCount === null && batch.length < FETCH_PAGE_SIZE) break;
+
+    from += batch.length;
+  }
+
+  return { data: allRows, error: null };
+}
+
 export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
@@ -162,34 +206,75 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
   const [error, setError] = useState<string | null>(null);
   const [missingTables, setMissingTables] = useState(false);
 
+  // Live refs & sequence counters prevent stale background refreshes or rapid mutations
+  // from ever overwriting newer persisted watch progress.
+  const episodesRef = useRef<EpisodeProgressRecord[]>([]);
+  const mediaLogsRef = useRef<MovieWatchLogRecord[]>([]);
+  const refreshSeqRef = useRef(0);
+  const mutationVersionRef = useRef(0);
+
+  const commitEpisodes = useCallback(
+    (
+      updater:
+        | EpisodeProgressRecord[]
+        | ((prev: EpisodeProgressRecord[]) => EpisodeProgressRecord[])
+    ) => {
+      setEpisodes((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        episodesRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
+
+  const commitMediaLogs = useCallback(
+    (
+      updater:
+        | MovieWatchLogRecord[]
+        | ((prev: MovieWatchLogRecord[]) => MovieWatchLogRecord[])
+    ) => {
+      setMediaLogs((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        mediaLogsRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
+
   const refreshTracker = useCallback(async () => {
     if (!supabase || !userId) {
-      setEpisodes([]);
-      setMediaLogs([]);
+      refreshSeqRef.current += 1;
+      commitEpisodes([]);
+      commitMediaLogs([]);
       setError(null);
       setMissingTables(false);
       return;
     }
 
+    const thisRefreshSeq = ++refreshSeqRef.current;
+    const mutationVersionAtStart = mutationVersionRef.current;
     setLoading(true);
     setError(null);
     setMissingTables(false);
 
     try {
       const [epRes, logRes] = await Promise.all([
-        supabase
-          .from('episode_progress')
-          .select(
-            'id, user_id, series_tmdb_id, series_title, series_poster_path, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
-          )
-          .eq('user_id', userId),
-        supabase
-          .from('movie_watch_logs')
-          .select(
-            'id, user_id, tmdb_id, media_type, title, poster_path, release_date, runtime_minutes, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
-          )
-          .eq('user_id', userId),
+        fetchAllUserRows<EpisodeProgressRecord>(
+          'episode_progress',
+          'id, user_id, series_tmdb_id, series_title, series_poster_path, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched, watched_on, watched_at, exclude_from_calendar, created_at, updated_at',
+          userId
+        ),
+        fetchAllUserRows<MovieWatchLogRecord>(
+          'movie_watch_logs',
+          'id, user_id, tmdb_id, media_type, title, poster_path, release_date, runtime_minutes, watched_on, watched_at, exclude_from_calendar, created_at, updated_at',
+          userId
+        ),
       ]);
+
+      // Ignore superseded refresh responses
+      if (thisRefreshSeq !== refreshSeqRef.current) return;
 
       const missingEp =
         epRes.error &&
@@ -209,18 +294,55 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (epRes.error) throw epRes.error;
       if (logRes.error) throw logRes.error;
 
-      setEpisodes((epRes.data || []) as EpisodeProgressRecord[]);
-      setMediaLogs((logRes.data || []) as MovieWatchLogRecord[]);
+      // If a user mutation finished while this refresh was in flight, DO NOT overwrite newer state
+      // with an older snapshot. Keep newer local records merged over fetched rows!
+      if (mutationVersionRef.current !== mutationVersionAtStart) {
+        commitEpisodes((prev) => {
+          const merged = new Map<string, EpisodeProgressRecord>();
+          for (const row of epRes.data) {
+            merged.set(episodeKey(row.series_tmdb_id, row.season_number, row.episode_number), row);
+          }
+          for (const row of prev) {
+            const key = episodeKey(row.series_tmdb_id, row.season_number, row.episode_number);
+            const fetched = merged.get(key);
+            if (!fetched || Date.parse(row.updated_at) >= Date.parse(fetched.updated_at)) {
+              merged.set(key, row);
+            }
+          }
+          return Array.from(merged.values());
+        });
+        commitMediaLogs((prev) => {
+          const merged = new Map<string, MovieWatchLogRecord>();
+          for (const row of logRes.data) {
+            merged.set(mediaLogKey(row.media_type, row.tmdb_id), row);
+          }
+          for (const row of prev) {
+            const key = mediaLogKey(row.media_type, row.tmdb_id);
+            const fetched = merged.get(key);
+            if (!fetched || Date.parse(row.updated_at) >= Date.parse(fetched.updated_at)) {
+              merged.set(key, row);
+            }
+          }
+          return Array.from(merged.values());
+        });
+      } else {
+        commitEpisodes(epRes.data);
+        commitMediaLogs(logRes.data);
+      }
+
       recordLastUpdated();
     } catch (err) {
+      if (thisRefreshSeq !== refreshSeqRef.current) return;
       console.error('[WATCH AS][Tracker] Load Failed:', err);
       setError(
         formatTrackerError(err, 'Could Not Load Episode & Calendar Data From Supabase.')
       );
     } finally {
-      setLoading(false);
+      if (thisRefreshSeq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [userId, recordLastUpdated]);
+  }, [userId, recordLastUpdated, commitEpisodes, commitMediaLogs]);
 
   useEffect(() => {
     void refreshTracker();
@@ -281,8 +403,11 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         return { error: 'Please Sign In To Track Episodes.' };
       }
 
-      const existing = episodeMap.get(
-        episodeKey(params.series_tmdb_id, params.season_number, params.episode_number)
+      const existing = episodesRef.current.find(
+        (e) =>
+          e.series_tmdb_id === params.series_tmdb_id &&
+          e.season_number === params.season_number &&
+          e.episode_number === params.episode_number
       );
 
       const nextWatchedOn = params.watched
@@ -335,7 +460,8 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         }
 
         const saved = data as EpisodeProgressRecord;
-        setEpisodes((prev) => {
+        mutationVersionRef.current += 1;
+        commitEpisodes((prev) => {
           const idx = prev.findIndex(
             (e) =>
               e.series_tmdb_id === saved.series_tmdb_id &&
@@ -356,7 +482,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         return { error: formatTrackerError(err, 'Could Not Save Episode Progress.') };
       }
     },
-    [user, episodeMap, recordLastUpdated]
+    [user, commitEpisodes, recordLastUpdated]
   );
 
   const bulkMarkSeasonWatched = useCallback(
@@ -367,8 +493,15 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       const today = getTodayIstIso();
       const nowIso = new Date().toISOString();
 
+      const liveEpMap = new Map(
+        episodesRef.current.map((e) => [
+          episodeKey(e.series_tmdb_id, e.season_number, e.episode_number),
+          e,
+        ])
+      );
+
       const rows = episodesList.map((params) => {
-        const existing = episodeMap.get(
+        const existing = liveEpMap.get(
           episodeKey(params.series_tmdb_id, params.season_number, params.episode_number)
         );
         return {
@@ -415,7 +548,8 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
           savedRows.push(...((data || []) as EpisodeProgressRecord[]));
         }
 
-        setEpisodes((prev) => {
+        mutationVersionRef.current += 1;
+        commitEpisodes((prev) => {
           const map = new Map(
             prev.map((e) => [
               episodeKey(e.series_tmdb_id, e.season_number, e.episode_number),
@@ -433,7 +567,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         return { error: formatTrackerError(err, 'Could Not Update Season Episodes.') };
       }
     },
-    [user, episodeMap, recordLastUpdated]
+    [user, commitEpisodes, recordLastUpdated]
   );
 
   const toggleEpisodeCalendarExclusion = useCallback(
@@ -441,8 +575,11 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       params: UpsertEpisodeParams,
       excludeFromCalendar: boolean
     ): Promise<ActionResult<EpisodeProgressRecord>> => {
-      const existing = episodeMap.get(
-        episodeKey(params.series_tmdb_id, params.season_number, params.episode_number)
+      const existing = episodesRef.current.find(
+        (e) =>
+          e.series_tmdb_id === params.series_tmdb_id &&
+          e.season_number === params.season_number &&
+          e.episode_number === params.episode_number
       );
       return upsertEpisodeProgress({
         ...params,
@@ -544,7 +681,8 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         }
 
         const saved = data as MovieWatchLogRecord;
-        setMediaLogs((prev) => {
+        mutationVersionRef.current += 1;
+        commitMediaLogs((prev) => {
           const idx = prev.findIndex(
             (l) => l.tmdb_id === saved.tmdb_id && l.media_type === saved.media_type
           );
@@ -562,7 +700,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         return { error: formatTrackerError(err, 'Could Not Save Calendar Setting.') };
       }
     },
-    [user, mediaLogMap, recordLastUpdated]
+    [user, mediaLogMap, commitMediaLogs, recordLastUpdated]
   );
 
   // ONLY toggles calendar inclusion — NEVER marks an item as watched or deletes watch history!
@@ -608,7 +746,8 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
                   updated_at: nowIso,
                 };
 
-            setMediaLogs((prev) => {
+            mutationVersionRef.current += 1;
+            commitMediaLogs((prev) => {
               const idx = prev.findIndex(
                 (l) => l.tmdb_id === params.tmdb_id && l.media_type === 'tv'
               );
@@ -619,7 +758,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
               }
               return [savedRecord, ...prev];
             });
-            setEpisodes((prev) =>
+            commitEpisodes((prev) =>
               prev.map((ep) =>
                 ep.series_tmdb_id === params.tmdb_id
                   ? { ...ep, exclude_from_calendar: excludeFromCalendar, updated_at: nowIso }
@@ -660,7 +799,8 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
             .eq('series_tmdb_id', params.tmdb_id);
           if (epUpdErr) throw epUpdErr;
 
-          setEpisodes((prev) =>
+          mutationVersionRef.current += 1;
+          commitEpisodes((prev) =>
             prev.map((ep) =>
               ep.series_tmdb_id === params.tmdb_id
                 ? { ...ep, exclude_from_calendar: excludeFromCalendar }
@@ -687,7 +827,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         exclude_from_calendar: excludeFromCalendar,
       });
     },
-    [user, mediaLogMap, upsertMediaLog, recordLastUpdated]
+    [user, mediaLogMap, upsertMediaLog, recordLastUpdated, commitEpisodes, commitMediaLogs]
   );
 
   const updateMediaWatchedDate = useCallback(
@@ -751,9 +891,16 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         }> = [];
         const failedSeasons: number[] = [];
 
+        const liveEpMap = new Map(
+          episodesRef.current.map((e) => [
+            episodeKey(e.series_tmdb_id, e.season_number, e.episode_number),
+            e,
+          ])
+        );
+
         const pushSeasonEpisodes = (season: Awaited<ReturnType<typeof fetchTvSeasonDetails>>) => {
           for (const ep of season.episodes) {
-            const existing = episodeMap.get(
+            const existing = liveEpMap.get(
               episodeKey(seriesId, season.season_number, ep.episode_number)
             );
             // Preserve individual watch dates & timestamps for episodes that were ALREADY watched!
@@ -848,7 +995,8 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
           savedRows.push(...((data || []) as EpisodeProgressRecord[]));
         }
 
-        setEpisodes((prev) => {
+        mutationVersionRef.current += 1;
+        commitEpisodes((prev) => {
           const map = new Map(
             prev.map((e) => [
               episodeKey(e.series_tmdb_id, e.season_number, e.episode_number),
@@ -879,14 +1027,14 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       }
     },
-    [user, episodeMap, recordLastUpdated]
+    [user, commitEpisodes, recordLastUpdated]
   );
 
   const clearSeriesEpisodesWatched = useCallback(
     async (seriesId: number): Promise<ActionResult> => {
       if (!supabase || !user) return { error: 'Please Sign In To Track Episodes.' };
 
-      const hasAnyRow = episodes.some((e) => e.series_tmdb_id === seriesId);
+      const hasAnyRow = episodesRef.current.some((e) => e.series_tmdb_id === seriesId);
       if (!loading && !hasAnyRow) return { error: null };
 
       try {
@@ -899,7 +1047,8 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
 
         if (updErr) throw updErr;
 
-        setEpisodes((prev) =>
+        mutationVersionRef.current += 1;
+        commitEpisodes((prev) =>
           prev.map((e) =>
             e.series_tmdb_id === seriesId
               ? { ...e, watched: false, watched_on: null, watched_at: null }
@@ -912,7 +1061,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         return { error: formatTrackerError(err, 'Could Not Reset Series Episodes.') };
       }
     },
-    [user, episodes, loading, recordLastUpdated]
+    [user, loading, commitEpisodes, recordLastUpdated]
   );
 
   // Updates watched_on on all currently watched episodes of a series (preserves exclude_from_calendar)
@@ -920,7 +1069,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
     async (seriesId: number, watchedOn: string): Promise<ActionResult> => {
       if (!supabase || !user) return { error: 'Please Sign In To Update Watch Dates.' };
       if (!watchedOn) return { error: 'Please Select A Valid Date.' };
-      const hasWatched = episodes.some(
+      const hasWatched = episodesRef.current.some(
         (e) => e.series_tmdb_id === seriesId && e.watched
       );
       if (!hasWatched) return { error: null };
@@ -940,7 +1089,8 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
           throw updErr;
         }
 
-        setEpisodes((prev) =>
+        mutationVersionRef.current += 1;
+        commitEpisodes((prev) =>
           prev.map((e) =>
             e.series_tmdb_id === seriesId && e.watched
               ? { ...e, watched_on: watchedOn }
@@ -955,7 +1105,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       }
     },
-    [user, episodes, recordLastUpdated]
+    [user, commitEpisodes, recordLastUpdated]
   );
 
   const removeMediaWatchedDate = useCallback(

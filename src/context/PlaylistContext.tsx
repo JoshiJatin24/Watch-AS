@@ -159,23 +159,39 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       const ids = typedPlaylists.map((p) => p.id);
+      const fetchAllPlaylistItems = async (columns: string) => {
+        const allItems: unknown[] = [];
+        const pageSize = 500;
+        let from = 0;
+        let totalCount: number | null = null;
+        while (true) {
+          const { data, error: pageErr, count } = await supabase!
+            .from('playlist_items')
+            .select(columns, from === 0 ? { count: 'exact' } : undefined)
+            .in('playlist_id', ids)
+            .order('id', { ascending: true })
+            .range(from, from + pageSize - 1);
+          if (pageErr) return { data: null, error: pageErr };
+          if (from === 0 && typeof count === 'number') totalCount = count;
+          const batch = data || [];
+          allItems.push(...batch);
+          if (batch.length === 0) break;
+          if (totalCount !== null && allItems.length >= totalCount) break;
+          if (totalCount === null && batch.length < pageSize) break;
+          from += batch.length;
+        }
+        return { data: allItems, error: null };
+      };
+
       let itemRows: unknown[] | null = null;
-      const withWatched = await supabase
-        .from('playlist_items')
-        .select(
-          'id, playlist_id, tmdb_id, media_type, title, poster_path, release_date, rank, watched, added_at'
-        )
-        .in('playlist_id', ids)
-        .order('rank', { ascending: true });
+      const withWatched = await fetchAllPlaylistItems(
+        'id, playlist_id, tmdb_id, media_type, title, poster_path, release_date, rank, watched, added_at'
+      );
 
       if (isMissingColumnError(withWatched.error)) {
-        const legacyItems = await supabase
-          .from('playlist_items')
-          .select(
-            'id, playlist_id, tmdb_id, media_type, title, poster_path, release_date, rank, added_at'
-          )
-          .in('playlist_id', ids)
-          .order('rank', { ascending: true });
+        const legacyItems = await fetchAllPlaylistItems(
+          'id, playlist_id, tmdb_id, media_type, title, poster_path, release_date, rank, added_at'
+        );
         if (legacyItems.error) throw legacyItems.error;
         itemRows = legacyItems.data;
       } else if (withWatched.error) {

@@ -209,6 +209,8 @@ export interface PersonCreditItem {
   roles: Array<'director' | 'actor' | 'creator'>;
   character?: string;
   job?: string;
+  isVoice?: boolean;
+  personId?: number;
   popularity: number;
   relevanceScore: number;
 }

@@ -158,6 +158,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
   const recSectionRef = useRef<HTMLDivElement>(null);
   const runIdRef = useRef(0);
   const selectSeqRef = useRef(0);
+  const personSelectSeqRef = useRef(0);
   const scrollTimerRef = useRef<number | null>(null);
   const lastWatchedSigRef = useRef(watchedSignature);
 
@@ -359,6 +360,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
   );
 
   const handleSelectPerson = useCallback(async (personItem: TmdbPersonSearchItem) => {
+    const seq = ++personSelectSeqRef.current;
     setShowDropdown(false);
     setShowSearchGrid(false);
     setSelectedTitle(null);
@@ -382,10 +384,28 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
     try {
       const [detailsRes, creditsRes] = await Promise.allSettled([
         fetchPersonDetails(personItem.id),
-        fetchPersonCombinedCredits(personItem.id),
+        fetchPersonCombinedCredits(personItem.id, undefined, personItem.name),
       ]);
+      if (seq !== personSelectSeqRef.current) return;
       if (detailsRes.status === 'fulfilled') {
         setSelectedPerson(detailsRes.value);
+        // If canonical TMDB name differs slightly from search item name, re-filter with exact name only if needed
+        const resolvedName = detailsRes.value.name;
+        if (
+          resolvedName &&
+          resolvedName.toLowerCase() !== personItem.name.toLowerCase()
+        ) {
+          const refetched = await fetchPersonCombinedCredits(
+            personItem.id,
+            undefined,
+            resolvedName
+          ).catch(() => null);
+          if (seq !== personSelectSeqRef.current) return;
+          if (refetched) {
+            setPersonCredits(refetched);
+            return;
+          }
+        }
       }
       if (creditsRes.status === 'fulfilled') {
         setPersonCredits(creditsRes.value);
@@ -393,11 +413,14 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
         setPersonError('Could Not Load Filmography Credits From TMDB.');
       }
     } catch (err) {
+      if (seq !== personSelectSeqRef.current) return;
       setPersonError(
         err instanceof Error ? err.message : 'Could Not Load Person Details.'
       );
     } finally {
-      setPersonLoading(false);
+      if (seq === personSelectSeqRef.current) {
+        setPersonLoading(false);
+      }
     }
   }, []);
 
