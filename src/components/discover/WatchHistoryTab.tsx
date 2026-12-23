@@ -2,7 +2,6 @@ import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
-  BarChart3,
   Clapperboard,
   Clock,
   Film,
@@ -16,7 +15,6 @@ import { computeLifetimeWatchStats, useWatchedMetadata } from '../../lib/watched
 import { buildTasteProfile } from '../../lib/recommendationEngine';
 import { rankGenresByCount } from '../../lib/genreRanking';
 import { toTitleCase } from '../../lib/format';
-import { MONTH_NAMES, MONTH_SHORT } from '../../lib/dateTz';
 
 function formatWatchtime(totalMinutes: number): string {
   if (totalMinutes <= 0) return '0m';
@@ -35,7 +33,7 @@ function formatWatchtime(totalMinutes: number): string {
 
 export const WatchHistoryTab: React.FC = () => {
   const { playlists, loading } = usePlaylists();
-  const { episodes, mediaLogs } = useTracker();
+  const { episodes } = useTracker();
 
   // Single source of truth: automatically aggregated from watched items across ALL playlists
   const stats = useMemo(() => computeLifetimeWatchStats(playlists), [playlists]);
@@ -139,61 +137,13 @@ export const WatchHistoryTab: React.FC = () => {
         (a, b) => b.count - a.count || b.minutes - a.minutes
       )[0] || null;
 
-    // Monthly viewing activity computed strictly from REAL dated records (movies + episodes, including calendar-excluded!)
-    const monthBuckets = new Map<
-      string,
-      { key: string; label: string; shortLabel: string; movies: number; episodes: number; total: number }
-    >();
-    for (const ep of watchedEps) {
-      if (!ep.watched_on) continue;
-      const [yStr, mStr] = ep.watched_on.slice(0, 10).split('-');
-      const mIdx = Number(mStr) - 1;
-      if (!yStr || mIdx < 0 || mIdx > 11) continue;
-      const key = `${yStr}-${mStr}`;
-      const b = monthBuckets.get(key) || {
-        key,
-        label: `${MONTH_NAMES[mIdx]} ${yStr}`,
-        shortLabel: `${MONTH_SHORT[mIdx]} '${yStr.slice(2)}`,
-        movies: 0,
-        episodes: 0,
-        total: 0,
-      };
-      b.episodes += 1;
-      b.total += 1;
-      monthBuckets.set(key, b);
-    }
-    for (const log of mediaLogs) {
-      if (!log.watched_on || log.media_type !== 'movie') continue;
-      if (!stats.watchedKeys.has(`movie:${log.tmdb_id}`)) continue;
-      const [yStr, mStr] = log.watched_on.slice(0, 10).split('-');
-      const mIdx = Number(mStr) - 1;
-      if (!yStr || mIdx < 0 || mIdx > 11) continue;
-      const key = `${yStr}-${mStr}`;
-      const b = monthBuckets.get(key) || {
-        key,
-        label: `${MONTH_NAMES[mIdx]} ${yStr}`,
-        shortLabel: `${MONTH_SHORT[mIdx]} '${yStr.slice(2)}`,
-        movies: 0,
-        episodes: 0,
-        total: 0,
-      };
-      b.movies += 1;
-      b.total += 1;
-      monthBuckets.set(key, b);
-    }
-
-    const monthlySeries = Array.from(monthBuckets.values())
-      .sort((a, b) => a.key.localeCompare(b.key))
-      .slice(-8);
-
     return {
       totalEpisodesWatched: watchedEps.length,
       totalEpisodeMinutes,
       trackedSeriesIds,
       mostWatchedSeries,
-      monthlySeries,
     };
-  }, [episodes, mediaLogs, stats.watchedKeys]);
+  }, [episodes]);
 
   // Calculate dynamic Total Watchtime strictly from unique watched titles + tracked episodes (ZERO double-counting!)
   const watchtimeInfo = useMemo(() => {
@@ -305,7 +255,7 @@ export const WatchHistoryTab: React.FC = () => {
       {/* ============================================================
           4 ELEVATED LIFETIME STATISTIC WINDOWS
           ============================================================ */}
-      <section aria-label="Lifetime Watch Statistics" className="grid gap-4 sm:gap-5 sm:grid-cols-2 lg:grid-cols-4">
+      <section aria-label="Lifetime Watch Statistics" className="grid grid-cols-1 gap-4 sm:gap-5 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
         {statCards.map((card, idx) => {
           const Icon = card.icon;
           return (
@@ -315,7 +265,7 @@ export const WatchHistoryTab: React.FC = () => {
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.26, delay: idx * 0.05 }}
               whileHover={{ y: -5, scale: 1.015 }}
-              className="stat-window-unified group relative overflow-hidden rounded-[26px] p-5 sm:p-6 flex flex-col justify-between gap-5 min-h-[164px]"
+              className="stat-window-unified group relative min-w-0 w-full overflow-hidden rounded-[26px] p-5 sm:p-6 flex flex-col justify-between gap-5 min-h-[164px]"
               style={{
                 borderColor: card.accent,
                 boxShadow: `0 1px 0 rgba(255,255,255,0.16) inset, 0 7px 0 0 #070a09, 0 24px 46px -14px rgba(0,0,0,0.9), 0 0 32px -12px ${card.glow}`,
@@ -374,106 +324,36 @@ export const WatchHistoryTab: React.FC = () => {
       </section>
 
       {/* ============================================================
-          MOST WATCHED SERIES (Full-width safe on mobile) &
-          MONTHLY VIEWING ACTIVITY (Desktop only; removed on mobile)
-          NOTE: Most Active Watching Month has been completely removed.
+          MOST WATCHED SERIES (Monthly Viewing Activity completely removed)
           ============================================================ */}
-      {(episodeAnalytics.mostWatchedSeries || episodeAnalytics.monthlySeries.length > 0) && (
+      {episodeAnalytics.mostWatchedSeries && (
         <section
-          aria-label="Viewing Activity Analytics"
-          className="grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6 min-w-0"
+          aria-label="Most Watched Series"
+          className="min-w-0 w-full overflow-hidden insights-cinema-bg rounded-[26px] sm:rounded-[30px] p-5 sm:p-6"
         >
-          <div
-            className={`min-w-0 w-full overflow-hidden insights-cinema-bg rounded-[26px] sm:rounded-[30px] p-5 sm:p-6 flex flex-col justify-center ${
-              episodeAnalytics.monthlySeries.length > 0 ? 'md:col-span-5' : 'md:col-span-12'
-            }`}
-          >
-            <div className="min-w-0 w-full rounded-2xl border-2 border-[#20e6d2]/50 bg-[#0b1515]/90 p-4 sm:p-5 flex flex-col items-center text-center justify-center gap-3 overflow-hidden">
+          <div className="min-w-0 w-full rounded-2xl border-2 border-[#20e6d2]/50 bg-[#0b1515]/90 p-4 sm:p-5 flex flex-col sm:flex-row items-center text-center sm:text-left justify-between gap-4 overflow-hidden">
+            <div className="flex flex-col sm:flex-row items-center gap-3.5 min-w-0 w-full">
               <div
                 className="shrink-0 w-11 h-11 rounded-xl border-2 border-[#0c0f0e] flex items-center justify-center"
                 style={{ backgroundColor: 'var(--accent-aqua)', color: '#0c0f0e' }}
               >
                 <Tv size={19} strokeWidth={2.6} />
               </div>
-              <div className="min-w-0 w-full space-y-1">
-                <p className="font-mono-num text-[10px] font-bold tracking-[0.12em] uppercase text-[#20e6d2]">
-                  Most Watched Series
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-mono-num text-[11px] font-bold tracking-[0.06em] text-[#20e6d2]">
+                  Most watched series
                 </p>
-                <p className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] leading-snug break-words line-clamp-2">
-                  {episodeAnalytics.mostWatchedSeries
-                    ? episodeAnalytics.mostWatchedSeries.title
-                    : 'Track Episodes To Unlock'}
+                <p className="font-display font-bold text-base sm:text-lg text-[#f6f2e8] leading-snug break-words line-clamp-2">
+                  {episodeAnalytics.mostWatchedSeries.title}
                 </p>
-                {episodeAnalytics.mostWatchedSeries && (
-                  <p className="font-mono-num text-xs font-bold text-[#ffd13b]">
-                    {episodeAnalytics.mostWatchedSeries.count}{' '}
-                    {episodeAnalytics.mostWatchedSeries.count === 1 ? 'Episode' : 'Episodes'} ·{' '}
-                    {formatWatchtime(episodeAnalytics.mostWatchedSeries.minutes)}
-                  </p>
-                )}
               </div>
             </div>
+            <p className="shrink-0 font-mono-num text-xs sm:text-sm font-bold text-[#ffd13b] px-3 py-1.5 rounded-xl border border-[#ffd13b]/40 bg-[#17140a]">
+              {episodeAnalytics.mostWatchedSeries.count}{' '}
+              {episodeAnalytics.mostWatchedSeries.count === 1 ? 'episode' : 'episodes'} ·{' '}
+              {formatWatchtime(episodeAnalytics.mostWatchedSeries.minutes)}
+            </p>
           </div>
-
-          {/* Monthly Viewing Activity: Hidden on mobile (< md), balanced on desktop */}
-          {episodeAnalytics.monthlySeries.length > 0 && (
-            <div className="hidden md:flex min-w-0 w-full overflow-hidden md:col-span-7 insights-cinema-bg rounded-[30px] p-5 sm:p-6 flex-col justify-center space-y-4 text-center">
-              <div className="flex flex-col items-center justify-center gap-1">
-                <div className="flex items-center justify-center gap-2">
-                  <BarChart3 size={18} className="text-[#c8ff2e]" />
-                  <h3 className="font-display font-black text-lg text-[#f6f2e8]">
-                    Monthly Viewing Activity
-                  </h3>
-                </div>
-                <span className="font-mono-num text-[10px] text-[#cdd8d1]">
-                  Movies &amp; Episodes (All History)
-                </span>
-              </div>
-
-              <div className="h-36 flex items-end justify-around gap-2.5 pt-4 min-w-0">
-                {(() => {
-                  const maxTotal = Math.max(
-                    1,
-                    ...episodeAnalytics.monthlySeries.map((m) => m.total)
-                  );
-                  return episodeAnalytics.monthlySeries.map((m) => (
-                    <div
-                      key={m.key}
-                      className="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1.5"
-                      title={`${m.label}: ${m.movies} Movies, ${m.episodes} Episodes`}
-                    >
-                      <span className="font-mono-num text-[10px] font-bold text-[#ffd13b]">
-                        {m.total}
-                      </span>
-                      <div className="w-full max-w-[36px] flex-1 flex flex-col justify-end rounded-lg bg-[#121c1b] border border-[#2a3c38] overflow-hidden p-[2px]">
-                        {m.episodes > 0 && (
-                          <div
-                            className="w-full rounded-t-sm"
-                            style={{
-                              height: `${(m.episodes / maxTotal) * 100}%`,
-                              backgroundColor: 'var(--accent-aqua)',
-                            }}
-                          />
-                        )}
-                        {m.movies > 0 && (
-                          <div
-                            className="w-full rounded-b-sm"
-                            style={{
-                              height: `${(m.movies / maxTotal) * 100}%`,
-                              backgroundColor: 'var(--accent-lime)',
-                            }}
-                          />
-                        )}
-                      </div>
-                      <span className="font-mono-num text-[9px] text-[#a9bbb3] whitespace-nowrap">
-                        {m.shortLabel}
-                      </span>
-                    </div>
-                  ));
-                })()}
-              </div>
-            </div>
-          )}
         </section>
       )}
 
@@ -504,20 +384,20 @@ export const WatchHistoryTab: React.FC = () => {
           OVERALL LIFETIME TASTE & INSIGHTS (NO MONTHLY / YEARLY / CALENDAR)
           ============================================================ */}
       {stats.totalTitlesWatched > 0 && (
-        <section aria-label="Overall Watching Insights" className="grid lg:grid-cols-12 gap-6 min-w-0">
-          {/* Distribution & Favourite Genres */}
-          <div className="min-w-0 lg:col-span-5 insights-cinema-bg rounded-[30px] p-5 sm:p-7 space-y-6 overflow-hidden">
-            <div>
-              <p className="font-mono-num text-[10px] font-bold tracking-[0.12em] text-[#ffd13b]">
+        <section aria-label="Overall Watching Insights" className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 min-w-0 w-full">
+          {/* Lifetime Distribution */}
+          <div className="min-w-0 w-full max-w-full lg:col-span-5 insights-cinema-bg rounded-[26px] sm:rounded-[30px] p-4 sm:p-6 lg:p-7 space-y-5 overflow-hidden">
+            <div className="min-w-0">
+              <p className="font-mono-num text-[10px] font-bold tracking-[0.08em] text-[#ffd13b]">
                 Lifetime Distribution
               </p>
-              <h3 className="mt-0.5 font-display font-black text-xl text-[#f6f2e8]">
-                Movies Vs Series
+              <h3 className="mt-0.5 font-display font-black text-lg sm:text-xl text-[#f6f2e8] break-words">
+                Movies vs Series
               </h3>
             </div>
 
-            <div className="rounded-2xl border-2 border-[#354a45] bg-[#0b1211]/88 p-5 flex items-center gap-6">
-              <div className="relative shrink-0 w-28 h-28 flex items-center justify-center">
+            <div className="min-w-0 w-full rounded-2xl border-2 border-[#354a45] bg-[#0b1211]/88 p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-4 sm:gap-5 overflow-hidden">
+              <div className="relative shrink-0 w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center">
                 <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
                   <circle
                     cx="60"
@@ -546,7 +426,7 @@ export const WatchHistoryTab: React.FC = () => {
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="font-display font-black text-xl text-[#f6f2e8] leading-none">
+                  <span className="font-display font-black text-lg sm:text-xl text-[#f6f2e8] leading-none">
                     {stats.totalTitlesWatched}
                   </span>
                   <span className="font-mono-num text-[9px] tracking-wider text-[#98aba2]">
@@ -555,22 +435,22 @@ export const WatchHistoryTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="space-y-3 flex-1 min-w-0 font-mono-num text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[#c8ff2e]">
+              <div className="space-y-2.5 w-full sm:flex-1 min-w-0 font-mono-num text-xs">
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 text-[#c8ff2e] shrink-0">
                     <Film size={13} />
                     Movies
                   </span>
-                  <strong className="text-[#f6f2e8]">
+                  <strong className="text-[#f6f2e8] truncate">
                     {stats.moviesWatched} ({movieSharePct}%)
                   </strong>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[#20e6d2]">
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 text-[#20e6d2] shrink-0">
                     <Tv size={13} />
                     Series
                   </span>
-                  <strong className="text-[#f6f2e8]">
+                  <strong className="text-[#f6f2e8] truncate">
                     {stats.seriesCompleted} ({seriesSharePct}%)
                   </strong>
                 </div>
@@ -578,23 +458,23 @@ export const WatchHistoryTab: React.FC = () => {
             </div>
 
             {/* Top Themes / Keywords */}
-            <div className="space-y-3 pt-2 border-t border-[#354a45]">
-              <div className="flex items-center gap-2 font-mono-num text-[11px] font-bold tracking-[0.08em] text-[#ffd13b]">
-                <Sparkles size={13} />
+            <div className="space-y-3 pt-2 border-t border-[#354a45] min-w-0">
+              <div className="flex items-center gap-2 font-mono-num text-[11px] font-bold tracking-[0.06em] text-[#ffd13b]">
+                <Sparkles size={13} className="shrink-0" />
                 Recurring Themes
               </div>
               {tasteProfile.topKeywords.length === 0 ? (
                 <p className="text-xs text-[#a9bbb3]">
                   {metadataLoading
-                    ? 'Loading TMDB Theme Keywords...'
-                    : 'Theme Keywords Will Appear As TMDB Metadata Loads.'}
+                    ? 'Loading TMDB theme keywords...'
+                    : 'Theme keywords will appear as TMDB metadata loads.'}
                 </p>
               ) : (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 min-w-0">
                   {tasteProfile.topKeywords.slice(0, 8).map((kw) => (
                     <span
                       key={kw.id}
-                      className="font-mono-num text-[11px] font-bold px-2.5 py-1 rounded-lg border border-[#ffd13b]/45 bg-[#12150e]/90 text-[#ffe68a]"
+                      className="max-w-full break-words font-mono-num text-[11px] font-bold px-2.5 py-1 rounded-lg border border-[#ffd13b]/45 bg-[#12150e]/90 text-[#ffe68a]"
                     >
                       {toTitleCase(kw.name)}
                     </span>
@@ -605,25 +485,25 @@ export const WatchHistoryTab: React.FC = () => {
           </div>
 
           {/* Genres & Decades */}
-          <div className="min-w-0 lg:col-span-7 insights-cinema-bg rounded-[30px] p-5 sm:p-7 space-y-6 overflow-hidden">
-            <div className="space-y-3.5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="font-display font-black text-xl text-[#f6f2e8]">
+          <div className="min-w-0 w-full max-w-full lg:col-span-7 insights-cinema-bg rounded-[26px] sm:rounded-[30px] p-4 sm:p-6 lg:p-7 space-y-6 overflow-hidden">
+            <div className="space-y-3.5 min-w-0">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
+                <h3 className="font-display font-black text-lg sm:text-xl text-[#f6f2e8] break-words">
                   Top Watched Genres
                 </h3>
-                <span className="font-mono-num text-[10px] text-[#a9bbb3]">
-                  Unique Titles Across All Playlists
+                <span className="font-mono-num text-[10px] text-[#a9bbb3] shrink-0">
+                  Unique titles across all playlists
                 </span>
               </div>
 
               {topGenres.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-[#4d6760] p-4 text-xs text-[#a9bbb3]">
                   {metadataLoading
-                    ? 'Fetching TMDB Genre Metadata...'
-                    : 'Genre Insights Populate Automatically From Your Watched Titles.'}
+                    ? 'Fetching TMDB genre metadata...'
+                    : 'Genre insights populate automatically from your watched titles.'}
                 </p>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-2.5 min-w-0">
                   {topGenres.map((genre, idx) => {
                     const colors = [
                       'var(--accent-lime)',
@@ -635,14 +515,14 @@ export const WatchHistoryTab: React.FC = () => {
                     ];
                     const color = colors[idx % colors.length];
                     return (
-                      <div key={genre.id} className="space-y-1 min-w-0">
+                      <div key={genre.id} className="space-y-1 min-w-0 w-full">
                         <div className="flex items-center justify-between gap-2 text-xs font-mono-num min-w-0">
                           <span className="font-bold text-[#f6f2e8] truncate min-w-0">
                             {idx + 1}. {genre.name}
                           </span>
                           <span className="text-[#cdd8d1] font-bold shrink-0">{genre.count}</span>
                         </div>
-                        <div className="h-3 rounded-full bg-[#0d1514] border border-[#2f423d] overflow-hidden">
+                        <div className="h-3 w-full rounded-full bg-[#0d1514] border border-[#2f423d] overflow-hidden">
                           <motion.div
                             initial={{ width: 0 }}
                             animate={{ width: `${genre.percent}%` }}
@@ -659,38 +539,38 @@ export const WatchHistoryTab: React.FC = () => {
             </div>
 
             {/* Favourite Release Decades */}
-            <div className="space-y-3.5 pt-2 border-t border-[#354a45]">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h4 className="font-display font-black text-lg text-[#f6f2e8]">
+            <div className="space-y-3.5 pt-2 border-t border-[#354a45] min-w-0">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
+                <h4 className="font-display font-black text-base sm:text-lg text-[#f6f2e8] break-words">
                   Favourite Release Decades
                 </h4>
-                <span className="font-mono-num text-[10px] text-[#a9bbb3]">
-                  {decadeBreakdown.covered}/{stats.totalTitlesWatched} With Release Dates
+                <span className="font-mono-num text-[10px] text-[#a9bbb3] shrink-0">
+                  {decadeBreakdown.covered}/{stats.totalTitlesWatched} with release dates
                 </span>
               </div>
 
               {decadeBreakdown.rows.length === 0 ? (
                 <p className="text-xs text-[#a9bbb3]">
-                  No Release Dates Available Yet For Watched Titles.
+                  No release dates available yet for watched titles.
                 </p>
               ) : (
-                <div className="grid sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
                   {decadeBreakdown.rows.map((dec, idx) => (
                     <div
                       key={dec.label}
-                      className="rounded-xl border-2 border-[#354a45] bg-[#0b1211]/88 p-3 space-y-2"
+                      className="min-w-0 w-full overflow-hidden rounded-xl border-2 border-[#354a45] bg-[#0b1211]/88 p-3 space-y-2"
                     >
-                      <div className="flex items-center justify-between font-mono-num text-xs">
+                      <div className="flex items-center justify-between gap-2 font-mono-num text-xs min-w-0">
                         <span
-                          className="font-bold"
+                          className="font-bold truncate min-w-0"
                           style={{ color: idx === 0 ? '#ffd13b' : '#f6f2e8' }}
                         >
                           {dec.label}
                           {idx === 0 ? ' (Top)' : ''}
                         </span>
-                        <span className="text-[#cdd8d1]">{dec.count}</span>
+                        <span className="text-[#cdd8d1] shrink-0">{dec.count}</span>
                       </div>
-                      <div className="h-2 rounded-full bg-[#131e1d] overflow-hidden">
+                      <div className="h-2 w-full rounded-full bg-[#131e1d] overflow-hidden">
                         <motion.div
                           initial={{ width: 0 }}
                           animate={{ width: `${dec.percent}%` }}
@@ -711,26 +591,26 @@ export const WatchHistoryTab: React.FC = () => {
 
           {/* Favourite Directors / Creators & Recurring Cast */}
           {(topDirectors.length > 0 || topCast.length > 0) && (
-            <div className="lg:col-span-12 grid md:grid-cols-2 gap-6">
-              <div className="insights-cinema-bg rounded-[28px] p-5 sm:p-6 space-y-4">
-                <div className="flex items-center gap-2.5">
-                  <Clapperboard size={18} className="text-[#c8ff2e]" />
-                  <h4 className="font-display font-black text-lg text-[#f6f2e8]">
+            <div className="lg:col-span-12 grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6 min-w-0 w-full">
+              <div className="min-w-0 w-full max-w-full overflow-hidden insights-cinema-bg rounded-[26px] sm:rounded-[28px] p-4 sm:p-6 space-y-4">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Clapperboard size={18} className="text-[#c8ff2e] shrink-0" />
+                  <h4 className="font-display font-black text-base sm:text-lg text-[#f6f2e8] break-words min-w-0">
                     Directors &amp; Creators
                   </h4>
                 </div>
                 {topDirectors.length === 0 ? (
                   <p className="text-xs text-[#a9bbb3]">
-                    Loading Creator Credits From TMDB...
+                    Loading creator credits from TMDB...
                   </p>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2.5 min-w-0">
                     {topDirectors.map((person) => (
                       <div
                         key={person.name}
-                        className="rounded-xl border border-[#354a45] bg-[#0b1211]/86 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        className="min-w-0 w-full overflow-hidden rounded-xl border border-[#354a45] bg-[#0b1211]/86 px-3.5 py-2.5 flex items-center justify-between gap-3"
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1 overflow-hidden">
                           <p className="font-display font-bold text-xs text-[#f6f2e8] truncate">
                             {person.name}
                           </p>
@@ -738,7 +618,7 @@ export const WatchHistoryTab: React.FC = () => {
                             {person.titles.slice(0, 3).join(', ')}
                           </p>
                         </div>
-                        <span className="shrink-0 font-mono-num text-[11px] font-bold text-[#c8ff2e]">
+                        <span className="shrink-0 font-mono-num text-[11px] font-bold text-[#c8ff2e] px-2 py-0.5 rounded-md bg-[#121c14] border border-[#c8ff2e]/30">
                           {person.titles.length}
                         </span>
                       </div>
@@ -747,25 +627,25 @@ export const WatchHistoryTab: React.FC = () => {
                 )}
               </div>
 
-              <div className="insights-cinema-bg rounded-[28px] p-5 sm:p-6 space-y-4">
-                <div className="flex items-center gap-2.5">
-                  <Users size={18} className="text-[#20e6d2]" />
-                  <h4 className="font-display font-black text-lg text-[#f6f2e8]">
+              <div className="min-w-0 w-full max-w-full overflow-hidden insights-cinema-bg rounded-[26px] sm:rounded-[28px] p-4 sm:p-6 space-y-4">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Users size={18} className="text-[#20e6d2] shrink-0" />
+                  <h4 className="font-display font-black text-base sm:text-lg text-[#f6f2e8] break-words min-w-0">
                     Frequently Watched Cast
                   </h4>
                 </div>
                 {topCast.length === 0 ? (
                   <p className="text-xs text-[#a9bbb3]">
-                    Loading Cast Credits From TMDB...
+                    Loading cast credits from TMDB...
                   </p>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2.5 min-w-0">
                     {topCast.map((actor) => (
                       <div
                         key={actor.name}
-                        className="rounded-xl border border-[#354a45] bg-[#0b1211]/86 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        className="min-w-0 w-full overflow-hidden rounded-xl border border-[#354a45] bg-[#0b1211]/86 px-3.5 py-2.5 flex items-center justify-between gap-3"
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1 overflow-hidden">
                           <p className="font-display font-bold text-xs text-[#f6f2e8] truncate">
                             {actor.name}
                           </p>
@@ -773,7 +653,7 @@ export const WatchHistoryTab: React.FC = () => {
                             {actor.titles.slice(0, 3).join(', ')}
                           </p>
                         </div>
-                        <span className="shrink-0 font-mono-num text-[11px] font-bold text-[#20e6d2]">
+                        <span className="shrink-0 font-mono-num text-[11px] font-bold text-[#20e6d2] px-2 py-0.5 rounded-md bg-[#0f1b1a] border border-[#20e6d2]/30">
                           {actor.titles.length}
                         </span>
                       </div>

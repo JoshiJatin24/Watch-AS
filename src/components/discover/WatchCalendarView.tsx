@@ -433,7 +433,6 @@ export const WatchCalendarView: React.FC = () => {
       <YearlyViewingReport
         visibleEpisodes={visibleEpisodes}
         visibleMovies={visibleMovies}
-        allWatchedEpisodes={episodes.filter((ep) => ep.watched && !hiddenSeriesIds.has(ep.series_tmdb_id))}
         hiddenCount={hiddenCount}
       />
 
