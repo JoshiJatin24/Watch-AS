@@ -72,15 +72,18 @@ export const WatchCalendarView: React.FC = () => {
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  // Single Source of Truth: track watched status AND calendar exclusions from movie_watch_logs
-  const playlistWatchedKeys = useMemo(() => {
+  // Single Source of Truth: track watched items AND active playlist TV series IDs
+  // so orphaned episode_progress rows from series not in any playlist never appear.
+  const { playlistWatchedKeys, playlistSeriesIds } = useMemo(() => {
     const watchedKeys = new Set<string>();
+    const seriesIds = new Set<number>();
     for (const pl of playlists) {
       for (const item of pl.items) {
+        if (item.media_type === 'tv') seriesIds.add(item.tmdb_id);
         if (item.watched) watchedKeys.add(`${item.media_type}:${item.tmdb_id}`);
       }
     }
-    return watchedKeys;
+    return { playlistWatchedKeys: watchedKeys, playlistSeriesIds: seriesIds };
   }, [playlists]);
 
   const { hiddenSeriesIds, hiddenMovieIds } = useMemo(() => {
@@ -99,6 +102,7 @@ export const WatchCalendarView: React.FC = () => {
     const vEps = episodes.filter(
       (ep) =>
         ep.watched &&
+        playlistSeriesIds.has(ep.series_tmdb_id) &&
         !ep.exclude_from_calendar &&
         !hiddenSeriesIds.has(ep.series_tmdb_id) &&
         Boolean(ep.watched_on)
@@ -114,12 +118,20 @@ export const WatchCalendarView: React.FC = () => {
 
     const hiddenKeys = new Set<string>();
     for (const log of mediaLogs) {
-      if (log.exclude_from_calendar && (log.media_type === 'tv' || playlistWatchedKeys.has(`movie:${log.tmdb_id}`))) {
+      if (
+        log.exclude_from_calendar &&
+        ((log.media_type === 'tv' && playlistSeriesIds.has(log.tmdb_id)) ||
+          (log.media_type === 'movie' && playlistWatchedKeys.has(`movie:${log.tmdb_id}`)))
+      ) {
         hiddenKeys.add(`${log.media_type}:${log.tmdb_id}`);
       }
     }
     for (const ep of episodes) {
-      if (ep.watched && ep.exclude_from_calendar) {
+      if (
+        ep.watched &&
+        playlistSeriesIds.has(ep.series_tmdb_id) &&
+        ep.exclude_from_calendar
+      ) {
         hiddenKeys.add(`ep:${ep.id}`);
       }
     }
@@ -129,7 +141,7 @@ export const WatchCalendarView: React.FC = () => {
       visibleMovies: vMovies,
       hiddenCount: hiddenKeys.size,
     };
-  }, [episodes, mediaLogs, hiddenSeriesIds, hiddenMovieIds, playlistWatchedKeys]);
+  }, [episodes, mediaLogs, hiddenSeriesIds, hiddenMovieIds, playlistWatchedKeys, playlistSeriesIds]);
 
   // Strictly include ONLY watched & non-hidden dated records synchronized with My Playlists
   const visibleActivities = useMemo<CalendarActivityItem[]>(() => {

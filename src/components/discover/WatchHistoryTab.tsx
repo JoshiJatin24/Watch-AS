@@ -109,9 +109,24 @@ export const WatchHistoryTab: React.FC = () => {
       ? Math.round((stats.seriesCompleted / stats.totalTitlesWatched) * 100)
       : 0;
 
+  // Active TV series IDs currently present in at least one playlist (prevents orphaned
+  // episode_progress rows from deleted/removed series from inflating episode totals).
+  const playlistSeriesIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const pl of playlists) {
+      for (const item of pl.items) {
+        if (item.media_type === 'tv') ids.add(item.tmdb_id);
+      }
+    }
+    return ids;
+  }, [playlists]);
+
   // Episode tracking & calendar-independent analytics (NEVER excludes items marked "Do Not Add to Calendar")
+  // Strictly scoped to TV series currently present in at least one playlist.
   const episodeAnalytics = useMemo(() => {
-    const watchedEps = episodes.filter((e) => e.watched);
+    const watchedEps = episodes.filter(
+      (e) => e.watched && playlistSeriesIds.has(e.series_tmdb_id)
+    );
     const trackedSeriesIds = new Set<number>();
     const seriesMap = new Map<
       number,
@@ -143,7 +158,7 @@ export const WatchHistoryTab: React.FC = () => {
       trackedSeriesIds,
       mostWatchedSeries,
     };
-  }, [episodes]);
+  }, [episodes, playlistSeriesIds]);
 
   // Calculate dynamic Total Watchtime strictly from unique watched titles + tracked episodes (ZERO double-counting!)
   const watchtimeInfo = useMemo(() => {
