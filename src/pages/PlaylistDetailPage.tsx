@@ -85,12 +85,13 @@ export const PlaylistDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const {
+    playlists,
     getPlaylistById,
     loading,
     updatePlaylist,
     deletePlaylist,
     removeItemFromPlaylist,
-    toggleItemWatched,
+    setMediaWatchedGlobal,
     reorderPlaylistItems,
   } = usePlaylists();
   const { pushToast } = usePreferences();
@@ -134,6 +135,7 @@ export const PlaylistDetailPage: React.FC = () => {
   const [randomOpen, setRandomOpen] = useState(false);
   const [pickedItemId, setPickedItemId] = useState<string | null>(null);
   const [trackingSeries, setTrackingSeries] = useState<PlaylistItem | null>(null);
+  const [busyWatchedKeys, setBusyWatchedKeys] = useState<Record<string, boolean>>({});
   const handleCloseTracker = useCallback(() => setTrackingSeries(null), []);
 
   // Ensure unranked playlists never stay on 'rank' sort mode
@@ -275,48 +277,174 @@ export const PlaylistDetailPage: React.FC = () => {
   };
 
   const handleToggleWatched = async (item: PlaylistItem) => {
-    const nextWatched = !item.watched;
-    const res = await toggleItemWatched(playlist.id, item.id, nextWatched);
-    if (res.error) {
-      return;
-    }
+    const busyKey = `${item.media_type}:${item.tmdb_id}`;
+    if (busyWatchedKeys[busyKey]) return;
 
+    const nextWatched = !item.watched;
     const existingLog = getMediaLog(item.tmdb_id, item.media_type);
     const todayIso = getTodayIstIso();
 
-    // Sync real Asia/Kolkata watch date to calendar log (never overwrites exclude_from_calendar!)
-    if (nextWatched) {
-      void upsertMediaLog({
-        tmdb_id: item.tmdb_id,
-        media_type: item.media_type,
-        title: item.title,
-        poster_path: item.poster_path,
-        release_date: item.release_date,
-        watched_on: todayIso,
-      });
+    setBusyWatchedKeys((prev) => ({ ...prev, [busyKey]: true }));
 
-      if (item.media_type === 'tv') {
-        await markAllSeriesEpisodesWatched(
-          item.tmdb_id,
-          item.title,
-          item.poster_path,
-          todayIso,
-          existingLog?.exclude_from_calendar ?? false
-        );
-        return;
+    try {
+      if (nextWatched) {
+        if (item.media_type === 'tv') {
+          pushToast({
+            title: `Marking "${item.title}" Watched`,
+            description: 'Syncing all seasons and episodes...',
+            tone: 'aqua',
+          });
+
+          const epRes = await markAllSeriesEpisodesWatched(
+            item.tmdb_id,
+            item.title,
+            item.poster_path,
+            todayIso,
+            existingLog?.exclude_from_calendar ?? false
+          );
+
+          if (epRes.error && (epRes.data?.markedCount ?? 0) === 0) {
+            pushToast({
+              title: 'Could Not Mark Series Watched',
+              description: epRes.error,
+              tone: 'error',
+            });
+            return;
+          }
+
+          if (epRes.error && epRes.data && epRes.data.failedSeasons.length > 0) {
+            pushToast({
+              title: 'Partial Season Sync Warning',
+              description: epRes.error,
+              tone: 'error',
+            });
+            return;
+          }
+
+          const [plRes, logRes] = await Promise.all([
+            setMediaWatchedGlobal(item.tmdb_id, 'tv', true),
+            upsertMediaLog({
+              tmdb_id: item.tmdb_id,
+              media_type: 'tv',
+              title: item.title,
+              poster_path: item.poster_path,
+              release_date: item.release_date,
+              watched_on: todayIso,
+            }),
+          ]);
+
+          if (plRes.error) {
+            pushToast({
+              title: 'Status Sync Failed',
+              description: plRes.error,
+              tone: 'error',
+            });
+            return;
+          }
+
+          if (logRes.error) {
+            pushToast({
+              title: 'Watch Date Log Warning',
+              description: logRes.error,
+              tone: 'error',
+            });
+          } else {
+            pushToast({
+              title: `"${item.title}" Marked Watched`,
+              description:
+                epRes.data && epRes.data.markedCount > 0
+                  ? `${epRes.data.markedCount} episodes across ${epRes.data.totalSeasons} season${epRes.data.totalSeasons === 1 ? '' : 's'} synced.`
+                  : 'Added to Watch History & Calendar.',
+              tone: 'lime',
+            });
+          }
+          return;
+        }
+
+        // Movie: mark globally across playlists + record actual watch date/time (preserves exclude_from_calendar)
+        const plRes = await setMediaWatchedGlobal(item.tmdb_id, 'movie', true);
+        if (plRes.error) {
+          pushToast({
+            title: 'Could Not Mark Movie Watched',
+            description: plRes.error,
+            tone: 'error',
+          });
+          return;
+        }
+
+        const logRes = await upsertMediaLog({
+          tmdb_id: item.tmdb_id,
+          media_type: 'movie',
+          title: item.title,
+          poster_path: item.poster_path,
+          release_date: item.release_date,
+          watched_on: existingLog?.watched_on || todayIso,
+        });
+
+        if (logRes.error) {
+          pushToast({
+            title: 'Calendar Log Warning',
+            description: logRes.error,
+            tone: 'error',
+          });
+        } else {
+          pushToast({
+            title: `"${item.title}" Marked Watched`,
+            description: existingLog?.exclude_from_calendar
+              ? 'Saved to History (kept hidden from Calendar).'
+              : 'Added to Watch History & Calendar.',
+            tone: 'lime',
+          });
+        }
+      } else {
+        // Unwatch globally + clear watch date/time (preserves exclude_from_calendar!)
+        const plRes = await setMediaWatchedGlobal(item.tmdb_id, item.media_type, false);
+        if (plRes.error) {
+          pushToast({
+            title: 'Could Not Update Status',
+            description: plRes.error,
+            tone: 'error',
+          });
+          return;
+        }
+
+        const logPromise = removeMediaWatchedDate(item.tmdb_id, item.media_type);
+        const epPromise =
+          item.media_type === 'tv'
+            ? clearSeriesEpisodesWatched(item.tmdb_id)
+            : Promise.resolve({ error: null });
+
+        const [logRes, epRes] = await Promise.all([logPromise, epPromise]);
+        if (logRes.error || epRes.error) {
+          pushToast({
+            title: 'Partial Reset Warning',
+            description: logRes.error || epRes.error || undefined,
+            tone: 'error',
+          });
+        } else {
+          pushToast({
+            title: `"${item.title}" Marked Unwatched`,
+            description:
+              item.media_type === 'tv'
+                ? 'All seasons and episodes reset consistently.'
+                : 'Removed from active watch calendar and history.',
+            tone: 'tangerine',
+          });
+        }
       }
-    } else {
-      void removeMediaWatchedDate(item.tmdb_id, item.media_type);
-      if (item.media_type === 'tv') {
-        void clearSeriesEpisodesWatched(item.tmdb_id);
-      }
+    } finally {
+      setBusyWatchedKeys((prev) => {
+        const next = { ...prev };
+        delete next[busyKey];
+        return next;
+      });
     }
   };
 
   const handleToggleCalendarExclusion = async (item: PlaylistItem) => {
     const existingLog = getMediaLog(item.tmdb_id, item.media_type);
     const nextExclude = !(existingLog?.exclude_from_calendar ?? false);
-    await toggleMediaCalendarExclusion(
+    const res = await toggleMediaCalendarExclusion(
       {
         tmdb_id: item.tmdb_id,
         media_type: item.media_type,
@@ -326,6 +454,23 @@ export const PlaylistDetailPage: React.FC = () => {
       },
       nextExclude
     );
+    if (res.error) {
+      pushToast({
+        title: 'Calendar Setting Failed',
+        description: res.error,
+        tone: 'error',
+      });
+      return;
+    }
+    pushToast({
+      title: nextExclude
+        ? `Hidden "${item.title}" From Calendar`
+        : `Restored "${item.title}" To Calendar`,
+      description: nextExclude
+        ? 'Removed from Calendar & Calendar reports only. History and playlist stay intact.'
+        : 'Eligible watch activity is visible again without duplicates.',
+      tone: nextExclude ? 'tangerine' : 'aqua',
+    });
   };
 
   const handleChangeWatchedDate = async (item: PlaylistItem, nextDate: string) => {
@@ -338,10 +483,16 @@ export const PlaylistDetailPage: React.FC = () => {
       release_date: item.release_date,
       watched_on: nextDate,
     });
-    if (res.error) return;
+    if (res.error) {
+      pushToast({ title: 'Could Not Update Watch Date', description: res.error, tone: 'error' });
+      return;
+    }
 
     if (item.media_type === 'tv') {
-      await updateSeriesWatchedDate(item.tmdb_id, nextDate);
+      const epRes = await updateSeriesWatchedDate(item.tmdb_id, nextDate);
+      if (epRes.error) {
+        pushToast({ title: 'Episode Date Sync Failed', description: epRes.error, tone: 'error' });
+      }
     }
   };
 
@@ -378,6 +529,7 @@ export const PlaylistDetailPage: React.FC = () => {
     const ok = await copyTextToClipboard(formatPlaylistForCopy(playlist));
     if (ok) {
       setCopiedFlag(true);
+      pushToast({ title: `Copied "${playlist.name}"`, tone: 'lime' });
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
       }
@@ -385,6 +537,8 @@ export const PlaylistDetailPage: React.FC = () => {
         copiedTimerRef.current = null;
         setCopiedFlag(false);
       }, 2000);
+    } else {
+      pushToast({ title: 'Could Not Copy Playlist', tone: 'error' });
     }
   };
 
@@ -417,8 +571,15 @@ export const PlaylistDetailPage: React.FC = () => {
     setRemovingItem(true);
     const removedItem = itemToRemove;
     const title = removedItem.title;
+    const existsElsewhere = playlists.some(
+      (pl) =>
+        pl.id !== playlist.id &&
+        pl.items.some(
+          (i) => i.tmdb_id === removedItem.tmdb_id && i.media_type === removedItem.media_type
+        )
+    );
     const res = await removeItemFromPlaylist(playlist.id, removedItem.id);
-    if (!res.error && removedItem.media_type === 'tv') {
+    if (!res.error && removedItem.media_type === 'tv' && !existsElsewhere) {
       const [epRes, logRes] = await Promise.all([
         clearSeriesEpisodesWatched(removedItem.tmdb_id),
         removeMediaWatchedDate(removedItem.tmdb_id, 'tv'),
@@ -747,6 +908,7 @@ export const PlaylistDetailPage: React.FC = () => {
                     excludedFromCalendar={log?.exclude_from_calendar ?? false}
                     trackedEpisodesCount={epStats?.watchedCount ?? 0}
                     watchedOn={log?.watched_on ? log.watched_on.slice(0, 10) : null}
+                    busyWatched={Boolean(busyWatchedKeys[`${item.media_type}:${item.tmdb_id}`])}
                     onMoveUp={() => handleMoveRelative(idx, -1)}
                     onMoveDown={() => handleMoveRelative(idx, 1)}
                     onToggleWatched={() => void handleToggleWatched(item)}
@@ -905,6 +1067,7 @@ export const PlaylistDetailPage: React.FC = () => {
 
                 <button
                   type="button"
+                  disabled={Boolean(busyWatchedKeys[`${pickedItem.media_type}:${pickedItem.tmdb_id}`])}
                   onClick={() => void handleToggleWatched(pickedItem)}
                   className={`btn-3d w-full sm:w-auto px-4 py-2.5 text-xs tracking-wider ${
                     pickedItem.watched ? 'btn-3d-lime' : 'btn-3d-surface'
@@ -915,7 +1078,11 @@ export const PlaylistDetailPage: React.FC = () => {
                   ) : (
                     <Circle size={14} strokeWidth={2.4} />
                   )}
-                  {pickedItem.watched ? 'Watched' : 'Mark Watched'}
+                  {busyWatchedKeys[`${pickedItem.media_type}:${pickedItem.tmdb_id}`]
+                    ? 'Syncing...'
+                    : pickedItem.watched
+                      ? 'Watched'
+                      : 'Mark Watched'}
                 </button>
               </div>
             </motion.div>
@@ -978,9 +1145,34 @@ export const PlaylistDetailPage: React.FC = () => {
           isMarkedCompletedInPlaylist={trackingSeries.watched}
           onMarkSeriesCompleted={() => {
             if (!trackingSeries.watched) {
-              void handleToggleWatched(trackingSeries);
-              setTrackingSeries({ ...trackingSeries, watched: true });
+              void setMediaWatchedGlobal(trackingSeries.tmdb_id, 'tv', true);
+              void upsertMediaLog({
+                tmdb_id: trackingSeries.tmdb_id,
+                media_type: 'tv',
+                title: trackingSeries.title,
+                poster_path: trackingSeries.poster_path,
+                release_date: trackingSeries.release_date,
+                watched_on: getMediaLog(trackingSeries.tmdb_id, 'tv')?.watched_on || getTodayIstIso(),
+              });
+              setTrackingSeries((prev) => (prev ? { ...prev, watched: true } : null));
             }
+          }}
+          onSyncSeriesWatched={(watched) => {
+            const target = trackingSeries;
+            void setMediaWatchedGlobal(target.tmdb_id, 'tv', watched);
+            if (watched) {
+              void upsertMediaLog({
+                tmdb_id: target.tmdb_id,
+                media_type: 'tv',
+                title: target.title,
+                poster_path: target.poster_path,
+                release_date: target.release_date,
+                watched_on: getMediaLog(target.tmdb_id, 'tv')?.watched_on || getTodayIstIso(),
+              });
+            } else {
+              void removeMediaWatchedDate(target.tmdb_id, 'tv');
+            }
+            setTrackingSeries((prev) => (prev ? { ...prev, watched } : null));
           }}
           onClose={handleCloseTracker}
         />

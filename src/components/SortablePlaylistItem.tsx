@@ -27,6 +27,7 @@ interface SortablePlaylistItemProps {
   excludedFromCalendar: boolean;
   trackedEpisodesCount: number;
   watchedOn: string | null;
+  busyWatched?: boolean;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onToggleWatched: () => void;
@@ -46,6 +47,7 @@ export const SortablePlaylistItem: React.FC<SortablePlaylistItemProps> = ({
   excludedFromCalendar,
   trackedEpisodesCount,
   watchedOn,
+  busyWatched = false,
   onMoveUp,
   onMoveDown,
   onToggleWatched,
@@ -302,14 +304,22 @@ export const SortablePlaylistItem: React.FC<SortablePlaylistItemProps> = ({
 
           <button
             type="button"
+            disabled={busyWatched}
             onClick={onToggleWatched}
             aria-pressed={item.watched}
+            aria-busy={busyWatched}
             aria-label={
               item.watched
                 ? `Mark ${item.title} As Unwatched`
                 : `Mark ${item.title} As Watched`
             }
-            title={item.watched ? 'Click To Mark Unwatched' : 'Click To Mark Watched'}
+            title={
+              busyWatched
+                ? 'Syncing Episodes...'
+                : item.watched
+                  ? 'Click To Mark Unwatched'
+                  : 'Click To Mark Watched'
+            }
             className={`btn-3d flex-1 sm:flex-none h-8 justify-center px-3 text-[10px] tracking-wider whitespace-nowrap ${
               item.watched ? 'btn-3d-lime' : 'btn-3d-surface'
             }`}
@@ -319,7 +329,11 @@ export const SortablePlaylistItem: React.FC<SortablePlaylistItemProps> = ({
             ) : (
               <Circle size={12} strokeWidth={2.4} />
             )}
-            {item.watched ? 'Watched' : 'Unwatched'}
+            {busyWatched
+              ? 'Syncing...'
+              : item.watched
+                ? 'Watched'
+                : 'Unwatched'}
           </button>
         </div>
 

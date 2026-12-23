@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { usePlaylists } from '../../context/PlaylistContext';
 import { useTracker } from '../../context/TrackerContext';
+import { usePreferences } from '../../context/PreferencesContext';
 import { getStillUrl } from '../../lib/tmdb';
 import {
   formatCalendarDate,
@@ -25,6 +26,7 @@ import {
 } from '../../lib/dateTz';
 import { PosterArtwork } from '../PosterArtwork';
 import { CinemaLoader } from '../CinemaLoader';
+import { YearlyViewingReport } from './YearlyViewingReport';
 
 interface CalendarActivityItem {
   id: string;
@@ -47,6 +49,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const WatchCalendarView: React.FC = () => {
   const { playlists } = usePlaylists();
+  const { pushToast } = usePreferences();
   const {
     episodes,
     mediaLogs,
@@ -69,7 +72,7 @@ export const WatchCalendarView: React.FC = () => {
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  // Single Source of Truth: track which items are marked Watched in My Playlists
+  // Single Source of Truth: track watched status AND calendar exclusions from movie_watch_logs
   const playlistWatchedKeys = useMemo(() => {
     const watchedKeys = new Set<string>();
     for (const pl of playlists) {
@@ -80,12 +83,60 @@ export const WatchCalendarView: React.FC = () => {
     return watchedKeys;
   }, [playlists]);
 
+  const { hiddenSeriesIds, hiddenMovieIds } = useMemo(() => {
+    const seriesSet = new Set<number>();
+    const movieSet = new Set<number>();
+    for (const log of mediaLogs) {
+      if (!log.exclude_from_calendar) continue;
+      if (log.media_type === 'tv') seriesSet.add(log.tmdb_id);
+      else movieSet.add(log.tmdb_id);
+    }
+    return { hiddenSeriesIds: seriesSet, hiddenMovieIds: movieSet };
+  }, [mediaLogs]);
+
+  // Calendar-visible raw records (shared by YearlyViewingReport + Monthly Calendar Grid + List View)
+  const { visibleEpisodes, visibleMovies, hiddenCount } = useMemo(() => {
+    const vEps = episodes.filter(
+      (ep) =>
+        ep.watched &&
+        !ep.exclude_from_calendar &&
+        !hiddenSeriesIds.has(ep.series_tmdb_id) &&
+        Boolean(ep.watched_on)
+    );
+    const vMovies = mediaLogs.filter(
+      (log) =>
+        log.media_type === 'movie' &&
+        !log.exclude_from_calendar &&
+        !hiddenMovieIds.has(log.tmdb_id) &&
+        Boolean(log.watched_on) &&
+        playlistWatchedKeys.has(`movie:${log.tmdb_id}`)
+    );
+
+    const hiddenKeys = new Set<string>();
+    for (const log of mediaLogs) {
+      if (log.exclude_from_calendar && (log.media_type === 'tv' || playlistWatchedKeys.has(`movie:${log.tmdb_id}`))) {
+        hiddenKeys.add(`${log.media_type}:${log.tmdb_id}`);
+      }
+    }
+    for (const ep of episodes) {
+      if (ep.watched && ep.exclude_from_calendar) {
+        hiddenKeys.add(`ep:${ep.id}`);
+      }
+    }
+
+    return {
+      visibleEpisodes: vEps,
+      visibleMovies: vMovies,
+      hiddenCount: hiddenKeys.size,
+    };
+  }, [episodes, mediaLogs, hiddenSeriesIds, hiddenMovieIds, playlistWatchedKeys]);
+
   // Strictly include ONLY watched & non-hidden dated records synchronized with My Playlists
   const visibleActivities = useMemo<CalendarActivityItem[]>(() => {
     const items: CalendarActivityItem[] = [];
 
-    for (const ep of episodes) {
-      if (!ep.watched || ep.exclude_from_calendar || !ep.watched_on) continue;
+    for (const ep of visibleEpisodes) {
+      if (!ep.watched_on) continue;
       const code = formatEpisodeCode(ep.season_number, ep.episode_number);
       const epName = ep.episode_name || `Episode ${ep.episode_number}`;
       items.push({
@@ -105,11 +156,8 @@ export const WatchCalendarView: React.FC = () => {
       });
     }
 
-    for (const log of mediaLogs) {
-      if (log.exclude_from_calendar || !log.watched_on) continue;
-      if (log.media_type !== 'movie') continue; // Series show individual episodes on calendar
-      // Strictly mirror My Playlists watched status!
-      if (!playlistWatchedKeys.has(`movie:${log.tmdb_id}`)) continue;
+    for (const log of visibleMovies) {
+      if (!log.watched_on) continue;
       items.push({
         id: `mv:${log.id}`,
         kind: 'movie',
@@ -125,7 +173,7 @@ export const WatchCalendarView: React.FC = () => {
     }
 
     return items.sort((a, b) => b.date.localeCompare(a.date));
-  }, [episodes, mediaLogs, playlistWatchedKeys]);
+  }, [visibleEpisodes, visibleMovies]);
 
   const byDate = useMemo(() => {
     const map = new Map<string, CalendarActivityItem[]>();
@@ -211,7 +259,7 @@ export const WatchCalendarView: React.FC = () => {
       item.seasonNumber !== undefined &&
       item.episodeNumber !== undefined
     ) {
-      await toggleEpisodeCalendarExclusion(
+      const res = await toggleEpisodeCalendarExclusion(
         {
           series_tmdb_id: item.tmdbId,
           series_title: item.title,
@@ -227,8 +275,17 @@ export const WatchCalendarView: React.FC = () => {
         },
         true
       );
+      if (res.error) {
+        pushToast({ title: 'Could Not Hide Episode', description: res.error, tone: 'error' });
+      } else {
+        pushToast({
+          title: `Hidden ${item.subtitle}`,
+          description: 'Removed from Calendar only. Watch History stays intact.',
+          tone: 'tangerine',
+        });
+      }
     } else {
-      await toggleMediaCalendarExclusion(
+      const res = await toggleMediaCalendarExclusion(
         {
           tmdb_id: item.tmdbId,
           media_type: 'movie',
@@ -239,6 +296,15 @@ export const WatchCalendarView: React.FC = () => {
         },
         true
       );
+      if (res.error) {
+        pushToast({ title: 'Could Not Hide Movie', description: res.error, tone: 'error' });
+      } else {
+        pushToast({
+          title: `Hidden "${item.title}"`,
+          description: 'Removed from Calendar only. Watch History stays intact.',
+          tone: 'tangerine',
+        });
+      }
     }
     setBusyId(null);
   };
@@ -257,10 +323,18 @@ export const WatchCalendarView: React.FC = () => {
         item.episodeNumber,
         nextDate
       );
-      if (!res.error) setSelectedDate(nextDate);
+      if (res.error) {
+        pushToast({ title: 'Date Update Failed', description: res.error, tone: 'error' });
+      } else {
+        setSelectedDate(nextDate);
+      }
     } else {
       const res = await updateMediaWatchedDate(item.tmdbId, 'movie', nextDate);
-      if (!res.error) setSelectedDate(nextDate);
+      if (res.error) {
+        pushToast({ title: 'Date Update Failed', description: res.error, tone: 'error' });
+      } else {
+        setSelectedDate(nextDate);
+      }
     }
     setBusyId(null);
   };
@@ -336,7 +410,7 @@ export const WatchCalendarView: React.FC = () => {
             value={item.date}
             onChange={(e) => void handleDateEdit(item, e.target.value)}
             aria-label={`Change Watched Date For ${item.displayLine}`}
-            className="input-3d !py-1.5 !px-2 !w-auto font-mono-num text-[10px]"
+            className="input-3d !py-1.5 !px-2 !w-auto font-mono-num text-[10px] [color-scheme:dark]"
           />
           <button
             type="button"
@@ -354,9 +428,17 @@ export const WatchCalendarView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-7">
-      {/* Cinematic Calendar Header + Controls */}
-      <section className="window-inside-hero-bg rounded-[32px] border-2 border-[#20e6d2]/55 p-5 sm:p-8 space-y-6">
+    <div className="space-y-7 min-w-0">
+      {/* NEW: Yearly Viewing Report (2025 - 2150) strictly above Monthly Report */}
+      <YearlyViewingReport
+        visibleEpisodes={visibleEpisodes}
+        visibleMovies={visibleMovies}
+        allWatchedEpisodes={episodes.filter((ep) => ep.watched && !hiddenSeriesIds.has(ep.series_tmdb_id))}
+        hiddenCount={hiddenCount}
+      />
+
+      {/* Cinematic Calendar Header + Controls (Monthly Report) */}
+      <section className="window-inside-hero-bg rounded-[28px] sm:rounded-[32px] border-2 border-[#20e6d2]/55 p-4 sm:p-8 space-y-6 min-w-0 overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="flex items-center gap-3.5">
             <div
@@ -447,7 +529,7 @@ export const WatchCalendarView: React.FC = () => {
         </div>
 
         {/* Monthly Viewing Summary Pills */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 min-w-0">
           {[
             { label: 'Movies Watched', value: monthSummary.movies, color: '#c8ff2e' },
             { label: 'Episodes Watched', value: monthSummary.eps, color: '#20e6d2' },
@@ -460,13 +542,13 @@ export const WatchCalendarView: React.FC = () => {
           ].map((stat) => (
             <div
               key={stat.label}
-              className="rounded-2xl border-2 border-[#354a45] bg-[#0b1211]/88 px-4 py-3 flex items-center justify-between gap-2"
+              className="min-w-0 rounded-2xl border-2 border-[#354a45] bg-[#0b1211]/88 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2 overflow-hidden"
             >
-              <span className="font-mono-num text-[10px] font-bold text-[#c7d5cf]">
+              <span className="font-mono-num text-[10px] font-bold text-[#c7d5cf] leading-snug break-words">
                 {stat.label}
               </span>
               <span
-                className="font-display font-black text-lg sm:text-xl"
+                className="font-display font-black text-lg sm:text-xl shrink-0"
                 style={{ color: stat.color }}
               >
                 {stat.value}
@@ -476,11 +558,11 @@ export const WatchCalendarView: React.FC = () => {
         </div>
 
         {/* Monthly Activity Heatmap Strip */}
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 min-w-0">
           <p className="font-mono-num text-[10px] text-[#cdd8d1]">
             Monthly Activity Intensity
           </p>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
             {Array.from({ length: daysInMonth }, (_, i) => {
               const d = i + 1;
               const iso = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(
@@ -497,7 +579,7 @@ export const WatchCalendarView: React.FC = () => {
                     setSelectedDate(iso);
                   }}
                   title={`${formatCalendarDate(iso)}: ${count} Item${count === 1 ? '' : 's'}`}
-                  className="flex-1 h-2.5 rounded-full transition-all cursor-pointer"
+                  className="flex-1 min-w-0 h-2.5 rounded-full transition-all cursor-pointer"
                   style={{
                     backgroundColor:
                       count === 0
@@ -531,8 +613,8 @@ export const WatchCalendarView: React.FC = () => {
         /* ============================================================
            MONTHLY CALENDAR GRID + SELECTED DAY DETAIL PANEL
            ============================================================ */
-        <section className="grid lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 insights-cinema-bg rounded-[24px] sm:rounded-[30px] p-3 sm:p-6 space-y-2.5 sm:space-y-3">
+        <section className="grid lg:grid-cols-12 gap-6 min-w-0">
+          <div className="min-w-0 lg:col-span-7 insights-cinema-bg rounded-[24px] sm:rounded-[30px] p-3 sm:p-6 space-y-2.5 sm:space-y-3 overflow-hidden">
             <div className="grid grid-cols-7 gap-1 sm:gap-2">
               {WEEKDAYS.map((day) => (
                 <div
@@ -638,7 +720,7 @@ export const WatchCalendarView: React.FC = () => {
           </div>
 
           {/* Selected Day Panel */}
-          <div className="lg:col-span-5 insights-cinema-bg rounded-[30px] p-5 sm:p-6 flex flex-col gap-4 min-h-[340px]">
+          <div className="min-w-0 lg:col-span-5 insights-cinema-bg rounded-[24px] sm:rounded-[30px] p-4 sm:p-6 flex flex-col gap-4 min-h-[340px] overflow-hidden">
             <div className="border-b-2 border-[#2f4540] pb-3.5">
               <p className="font-mono-num text-[10px] font-bold text-[#ffd13b]">
                 Selected Date Activity

@@ -188,6 +188,7 @@ export interface TasteProfile {
   watchedCount: number;
   confidence: number; // 0..1 smoothly scaled by number of watched titles
   genreWeights: Map<number, number>;
+  rawGenreCounts: Map<number, number>;
   genreNames: Map<number, string>;
   genreToTitles: Map<number, string[]>;
   keywordWeights: Map<number, number>;
@@ -375,6 +376,7 @@ export function buildTasteProfile(
     watchedCount: total,
     confidence: Math.min(1, total / 6),
     genreWeights,
+    rawGenreCounts,
     genreNames,
     genreToTitles,
     keywordWeights,

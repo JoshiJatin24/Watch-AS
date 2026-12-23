@@ -1246,7 +1246,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                 </div>
 
                 {/* Exclude Playlist selector */}
-                <div className="relative flex items-center">
+                <div className="relative flex items-center w-full sm:w-auto">
                   <Filter
                     size={13}
                     className="pointer-events-none absolute left-3 text-[#ffd13b]"
@@ -1255,7 +1255,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                     value={excludePlaylistId}
                     onChange={(e) => setExcludePlaylistId(e.target.value)}
                     aria-label="Exclude titles saved in playlist"
-                    className="input-3d !py-2 !pl-8 !pr-8 !text-[11px] font-mono-num min-w-[210px] appearance-none cursor-pointer"
+                    className="input-3d !py-2 !pl-8 !pr-8 !text-[11px] font-mono-num w-full sm:w-auto sm:min-w-[210px] appearance-none cursor-pointer [color-scheme:dark]"
                   >
                     <option value="none">Exclude Playlist: None</option>
                     {playlists.map((pl) => (

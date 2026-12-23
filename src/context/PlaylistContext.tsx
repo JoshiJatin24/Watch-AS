@@ -85,6 +85,11 @@ interface PlaylistContextValue {
     itemId: string,
     watched: boolean
   ) => Promise<ActionResult>;
+  setMediaWatchedGlobal: (
+    tmdbId: number,
+    mediaType: 'movie' | 'tv',
+    watched: boolean
+  ) => Promise<ActionResult>;
   reorderPlaylistItems: (
     playlistId: string,
     orderedItemIds: string[]
@@ -654,6 +659,80 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [user, playlists, recordLastUpdated]
   );
 
+  const setMediaWatchedGlobal = useCallback(
+    async (
+      tmdbId: number,
+      mediaType: 'movie' | 'tv',
+      watched: boolean
+    ): Promise<ActionResult> => {
+      if (!supabase || !user) {
+        return { error: 'You Must Be Signed In To Update Watched Status.' };
+      }
+
+      const previousPlaylists = playlists;
+      const matchingItems: Array<{ playlistId: string; itemId: string }> = [];
+      for (const pl of playlists) {
+        for (const it of pl.items) {
+          if (it.tmdb_id === tmdbId && it.media_type === mediaType) {
+            matchingItems.push({ playlistId: pl.id, itemId: it.id });
+          }
+        }
+      }
+
+      if (matchingItems.length === 0) {
+        return { error: null };
+      }
+
+      const now = new Date().toISOString();
+      const affectedPlaylists = new Set(matchingItems.map((m) => m.playlistId));
+
+      // Optimistic update across ALL playlists containing this title
+      setPlaylists((prev) =>
+        prev.map((p) =>
+          affectedPlaylists.has(p.id)
+            ? {
+                ...p,
+                updated_at: now,
+                items: p.items.map((item) =>
+                  item.tmdb_id === tmdbId && item.media_type === mediaType
+                    ? { ...item, watched }
+                    : item
+                ),
+              }
+            : p
+        )
+      );
+
+      try {
+        const results = await Promise.all(
+          Array.from(affectedPlaylists).map((plId) =>
+            supabase!
+              .from('playlist_items')
+              .update({ watched })
+              .eq('playlist_id', plId)
+              .eq('tmdb_id', tmdbId)
+              .eq('media_type', mediaType)
+          )
+        );
+        const firstErr = results.find((r) => r.error)?.error;
+        if (firstErr) throw firstErr;
+
+        recordLastUpdated(now);
+        return { error: null };
+      } catch (err) {
+        console.error('[WATCH AS][Playlists] Global Watched Toggle Failed:', err);
+        setPlaylists(previousPlaylists);
+        return {
+          error: formatSupabaseError(
+            err,
+            'Could Not Save Watched Status. Please Try Again.'
+          ),
+        };
+      }
+    },
+    [user, playlists, recordLastUpdated]
+  );
+
   const reorderPlaylistItems = useCallback(
     async (playlistId: string, orderedItemIds: string[]): Promise<ActionResult> => {
       if (!supabase || !user) {
@@ -733,6 +812,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       addItemToPlaylist,
       removeItemFromPlaylist,
       toggleItemWatched,
+      setMediaWatchedGlobal,
       reorderPlaylistItems,
       getPlaylistById,
       isMediaInPlaylist,
@@ -748,6 +828,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       addItemToPlaylist,
       removeItemFromPlaylist,
       toggleItemWatched,
+      setMediaWatchedGlobal,
       reorderPlaylistItems,
       getPlaylistById,
       isMediaInPlaylist,

@@ -42,6 +42,7 @@ interface EpisodeTrackerModalProps {
   seriesPosterPath: string | null;
   isMarkedCompletedInPlaylist: boolean;
   onMarkSeriesCompleted?: () => void;
+  onSyncSeriesWatched?: (watched: boolean) => void;
   onClose: () => void;
 }
 
@@ -85,6 +86,7 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
   seriesPosterPath,
   isMarkedCompletedInPlaylist,
   onMarkSeriesCompleted,
+  onSyncSeriesWatched,
   onClose,
 }) => {
   const {
@@ -332,7 +334,7 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
       const nextWatched = !(rec?.watched ?? false);
       const key = `${seasonNum}-${ep.episode_number}`;
       setBusyEpKey(key);
-      await upsertEpisodeProgress({
+      const res = await upsertEpisodeProgress({
         series_tmdb_id: seriesId,
         series_title: seriesTitle,
         series_poster_path: seriesPosterPath,
@@ -348,6 +350,18 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
           rec?.exclude_from_calendar ?? seriesLog?.exclude_from_calendar ?? false,
       });
       setBusyEpKey(null);
+
+      // Keep overall series status consistent with actual episode completion
+      if (!res.error && onSyncSeriesWatched && seasonNum > 0 && totalRegularEpisodes > 0) {
+        const prevWatchedBool = rec?.watched ?? false;
+        const delta = nextWatched === prevWatchedBool ? 0 : nextWatched ? 1 : -1;
+        const projectedRegularWatched = Math.max(0, regularWatchedCount + delta);
+        if (projectedRegularWatched >= totalRegularEpisodes && !isMarkedCompletedInPlaylist) {
+          onSyncSeriesWatched(true);
+        } else if (projectedRegularWatched < totalRegularEpisodes && isMarkedCompletedInPlaylist) {
+          onSyncSeriesWatched(false);
+        }
+      }
     },
     [
       seriesId,
@@ -356,6 +370,10 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
       seriesLog,
       getEpisodeRecord,
       upsertEpisodeProgress,
+      onSyncSeriesWatched,
+      totalRegularEpisodes,
+      regularWatchedCount,
+      isMarkedCompletedInPlaylist,
     ]
   );
 
@@ -413,7 +431,7 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
       if (!details || details.episodes.length === 0) return;
       setBulkBusy(true);
       const today = getTodayIstIso();
-      await bulkMarkSeasonWatched(
+      const res = await bulkMarkSeasonWatched(
         details.episodes.map((ep) => ({
           series_tmdb_id: seriesId,
           series_title: seriesTitle,
@@ -432,6 +450,20 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
         }))
       );
       setBulkBusy(false);
+
+      if (!res.error && onSyncSeriesWatched && seasonNum > 0 && totalRegularEpisodes > 0) {
+        const currentSeasonWatched = seriesStats.watchedBySeason.get(seasonNum) || 0;
+        const nextSeasonWatched = watched ? details.episodes.length : 0;
+        const projectedRegularWatched = Math.max(
+          0,
+          regularWatchedCount - currentSeasonWatched + nextSeasonWatched
+        );
+        if (projectedRegularWatched >= totalRegularEpisodes && !isMarkedCompletedInPlaylist) {
+          onSyncSeriesWatched(true);
+        } else if (projectedRegularWatched < totalRegularEpisodes && isMarkedCompletedInPlaylist) {
+          onSyncSeriesWatched(false);
+        }
+      }
     },
     [
       seasonDetailsMap,
@@ -441,12 +473,17 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
       seriesPosterPath,
       seriesLog,
       getEpisodeRecord,
+      onSyncSeriesWatched,
+      totalRegularEpisodes,
+      regularWatchedCount,
+      seriesStats.watchedBySeason,
+      isMarkedCompletedInPlaylist,
     ]
   );
 
   const handleMarkAllSeasons = useCallback(async () => {
     setBulkBusy(true);
-    await markAllSeriesEpisodesWatched(
+    const res = await markAllSeriesEpisodesWatched(
       seriesId,
       seriesTitle,
       seriesPosterPath,
@@ -454,7 +491,25 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
       seriesLog?.exclude_from_calendar ?? false
     );
     setBulkBusy(false);
-  }, [markAllSeriesEpisodesWatched, seriesId, seriesTitle, seriesPosterPath, seriesLog]);
+    if (
+      !res.error &&
+      res.data &&
+      res.data.failedSeasons.length === 0 &&
+      res.data.markedCount > 0 &&
+      onSyncSeriesWatched &&
+      !isMarkedCompletedInPlaylist
+    ) {
+      onSyncSeriesWatched(true);
+    }
+  }, [
+    markAllSeriesEpisodesWatched,
+    seriesId,
+    seriesTitle,
+    seriesPosterPath,
+    seriesLog,
+    onSyncSeriesWatched,
+    isMarkedCompletedInPlaylist,
+  ]);
 
   const backdropUrl = getBackdropUrl(backdropPath, 'w1280');
 
@@ -963,7 +1018,7 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
                                     )
                                   }
                                   aria-label={`Date Watched For Episode ${ep.episode_number}`}
-                                  className="bg-transparent font-mono-num text-[10px] font-bold text-[#ffd13b] focus:outline-none cursor-pointer"
+                                  className="bg-transparent font-mono-num text-[10px] font-bold text-[#ffd13b] focus:outline-none cursor-pointer [color-scheme:dark]"
                                 />
                               </div>
                             )}

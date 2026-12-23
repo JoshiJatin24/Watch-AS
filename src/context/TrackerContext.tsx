@@ -113,7 +113,7 @@ interface TrackerContextValue {
     seriesPosterPath: string | null,
     watchedDate?: string,
     defaultExcludeFromCalendar?: boolean
-  ) => Promise<ActionResult<{ markedCount: number }>>;
+  ) => Promise<ActionResult<{ markedCount: number; totalSeasons: number; failedSeasons: number[] }>>;
   clearSeriesEpisodesWatched: (seriesId: number) => Promise<ActionResult>;
   updateSeriesWatchedDate: (
     seriesId: number,
@@ -394,17 +394,26 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       });
 
       try {
-        const { data, error: upsertErr } = await supabase
-          .from('episode_progress')
-          .upsert(rows, {
-            onConflict: 'user_id,series_tmdb_id,season_number,episode_number',
-          })
-          .select(
-            'id, user_id, series_tmdb_id, series_title, series_poster_path, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
-          );
+        const savedRows: EpisodeProgressRecord[] = [];
+        for (let i = 0; i < rows.length; i += 100) {
+          const batch = rows.slice(i, i + 100);
+          const { data, error: upsertErr } = await supabase
+            .from('episode_progress')
+            .upsert(batch, {
+              onConflict: 'user_id,series_tmdb_id,season_number,episode_number',
+            })
+            .select(
+              'id, user_id, series_tmdb_id, series_title, series_poster_path, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched, watched_on, watched_at, exclude_from_calendar, created_at, updated_at'
+            );
 
-        if (upsertErr) throw upsertErr;
-        const savedRows = (data || []) as EpisodeProgressRecord[];
+          if (upsertErr) {
+            if (upsertErr.code === '42P01' || upsertErr.code === 'PGRST205') {
+              setMissingTables(true);
+            }
+            throw upsertErr;
+          }
+          savedRows.push(...((data || []) as EpisodeProgressRecord[]));
+        }
 
         setEpisodes((prev) => {
           const map = new Map(
@@ -556,20 +565,129 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
     [user, mediaLogMap, recordLastUpdated]
   );
 
-  // ONLY toggles calendar inclusion — NEVER marks an item as watched!
+  // ONLY toggles calendar inclusion — NEVER marks an item as watched or deletes watch history!
+  // For TV series, updates BOTH movie_watch_logs AND all episode_progress rows atomically (with fallback).
   const toggleMediaCalendarExclusion = useCallback(
     async (
       params: Omit<UpsertMediaLogParams, 'watched_on' | 'exclude_from_calendar'>,
       excludeFromCalendar: boolean
     ): Promise<ActionResult<MovieWatchLogRecord>> => {
+      if (!supabase || !user) {
+        return { error: 'Please Sign In To Save Calendar Settings.' };
+      }
+
       const existing = mediaLogMap.get(mediaLogKey(params.media_type, params.tmdb_id));
+
+      if (params.media_type === 'tv') {
+        try {
+          const { error: rpcErr } = await supabase.rpc('set_series_calendar_visibility', {
+            p_series_tmdb_id: params.tmdb_id,
+            p_exclude: excludeFromCalendar,
+            p_title: params.title,
+            p_poster_path: params.poster_path,
+            p_release_date: params.release_date,
+          });
+
+          if (!rpcErr) {
+            const nowIso = new Date().toISOString();
+            const savedRecord: MovieWatchLogRecord = existing
+              ? { ...existing, exclude_from_calendar: excludeFromCalendar, updated_at: nowIso }
+              : {
+                  id: `local-tv-${params.tmdb_id}`,
+                  user_id: user.id,
+                  tmdb_id: params.tmdb_id,
+                  media_type: 'tv',
+                  title: params.title,
+                  poster_path: params.poster_path,
+                  release_date: params.release_date,
+                  runtime_minutes: params.runtime_minutes ?? null,
+                  watched_on: null,
+                  watched_at: null,
+                  exclude_from_calendar: excludeFromCalendar,
+                  created_at: nowIso,
+                  updated_at: nowIso,
+                };
+
+            setMediaLogs((prev) => {
+              const idx = prev.findIndex(
+                (l) => l.tmdb_id === params.tmdb_id && l.media_type === 'tv'
+              );
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = { ...next[idx], exclude_from_calendar: excludeFromCalendar, updated_at: nowIso };
+                return next;
+              }
+              return [savedRecord, ...prev];
+            });
+            setEpisodes((prev) =>
+              prev.map((ep) =>
+                ep.series_tmdb_id === params.tmdb_id
+                  ? { ...ep, exclude_from_calendar: excludeFromCalendar, updated_at: nowIso }
+                  : ep
+              )
+            );
+            recordLastUpdated(nowIso);
+            return { data: savedRecord, error: null };
+          }
+          // Fall through to PostgREST paired update when RPC migration 008 is not yet applied
+          const isMissingFn =
+            rpcErr.code === '42883' ||
+            rpcErr.code === 'PGRST202' ||
+            /could not find the function|does not exist/i.test(rpcErr.message || '');
+          if (!isMissingFn) {
+            throw rpcErr;
+          }
+        } catch (err) {
+          console.error('[WATCH AS][Tracker] Series Calendar RPC Failed:', err);
+          return {
+            error: formatTrackerError(err, 'Could Not Update Series Calendar Visibility.'),
+          };
+        }
+
+        // Safe paired PostgREST fallback (preserves watched, watched_on, watched_at!)
+        const logRes = await upsertMediaLog({
+          ...params,
+          watched_on: existing?.watched_on ?? null,
+          exclude_from_calendar: excludeFromCalendar,
+        });
+        if (logRes.error) return logRes;
+
+        try {
+          const { error: epUpdErr } = await supabase
+            .from('episode_progress')
+            .update({ exclude_from_calendar: excludeFromCalendar })
+            .eq('user_id', user.id)
+            .eq('series_tmdb_id', params.tmdb_id);
+          if (epUpdErr) throw epUpdErr;
+
+          setEpisodes((prev) =>
+            prev.map((ep) =>
+              ep.series_tmdb_id === params.tmdb_id
+                ? { ...ep, exclude_from_calendar: excludeFromCalendar }
+                : ep
+            )
+          );
+        } catch (err) {
+          console.error('[WATCH AS][Tracker] Series Episode Visibility Sync Failed:', err);
+          return {
+            data: logRes.data,
+            error: formatTrackerError(
+              err,
+              'Updated Series Setting, But Could Not Sync Episode Calendar Visibility.'
+            ),
+          };
+        }
+
+        return logRes;
+      }
+
       return upsertMediaLog({
         ...params,
         watched_on: existing?.watched_on ?? null,
         exclude_from_calendar: excludeFromCalendar,
       });
     },
-    [mediaLogMap, upsertMediaLog]
+    [user, mediaLogMap, upsertMediaLog, recordLastUpdated]
   );
 
   const updateMediaWatchedDate = useCallback(
@@ -601,7 +719,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       seriesPosterPath: string | null,
       watchedDate?: string,
       defaultExcludeFromCalendar = false
-    ): Promise<ActionResult<{ markedCount: number }>> => {
+    ): Promise<ActionResult<{ markedCount: number; totalSeasons: number; failedSeasons: number[] }>> => {
       if (!supabase || !user) return { error: 'Please Sign In To Track Episodes.' };
       if (!isTmdbConfigured) return { error: 'TMDB Proxy Is Not Configured.' };
 
@@ -612,7 +730,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         const { seasons } = await fetchTvSeasonsList(seriesId);
         const regularSeasons = seasons.filter((s) => s.season_number > 0);
         if (regularSeasons.length === 0) {
-          return { data: { markedCount: 0 }, error: null };
+          return { data: { markedCount: 0, totalSeasons: 0, failedSeasons: [] }, error: null };
         }
 
         const allRows: Array<{
@@ -631,6 +749,49 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
           watched_at: string;
           exclude_from_calendar: boolean;
         }> = [];
+        const failedSeasons: number[] = [];
+
+        const pushSeasonEpisodes = (season: Awaited<ReturnType<typeof fetchTvSeasonDetails>>) => {
+          for (const ep of season.episodes) {
+            const existing = episodeMap.get(
+              episodeKey(seriesId, season.season_number, ep.episode_number)
+            );
+            // Preserve individual watch dates & timestamps for episodes that were ALREADY watched!
+            const preservedWatchedOn =
+              existing?.watched && existing.watched_on
+                ? existing.watched_on
+                : bulkDate;
+            const preservedWatchedAt =
+              existing?.watched && existing.watched_at
+                ? existing.watched_at
+                : nowIso;
+            // Respect series-level hide-from-calendar preference for new rows, and keep existing setting
+            const preservedExclude =
+              existing !== undefined
+                ? existing.exclude_from_calendar
+                : defaultExcludeFromCalendar;
+
+            allRows.push({
+              user_id: user.id,
+              series_tmdb_id: seriesId,
+              series_title: seriesTitle.trim().slice(0, 200),
+              series_poster_path: seriesPosterPath,
+              season_number: season.season_number,
+              episode_number: ep.episode_number,
+              episode_tmdb_id: ep.id,
+              episode_name: ep.name.trim().slice(0, 200),
+              still_path: ep.still_path,
+              runtime_minutes:
+                typeof ep.runtime === 'number' && ep.runtime >= 0
+                  ? Math.round(ep.runtime)
+                  : null,
+              watched: true,
+              watched_on: preservedWatchedOn,
+              watched_at: preservedWatchedAt,
+              exclude_from_calendar: preservedExclude,
+            });
+          }
+        };
 
         const CONCURRENCY = 3;
         for (let i = 0; i < regularSeasons.length; i += CONCURRENCY) {
@@ -639,53 +800,31 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
             chunk.map((s) => fetchTvSeasonDetails(seriesId, s.season_number))
           );
 
-          for (const res of settled) {
-            if (res.status !== 'fulfilled') continue;
-            const season = res.value;
-            for (const ep of season.episodes) {
-              const existing = episodeMap.get(
-                episodeKey(seriesId, season.season_number, ep.episode_number)
-              );
-              // Preserve individual watch dates for episodes that were ALREADY watched!
-              const preservedWatchedOn =
-                existing?.watched && existing.watched_on
-                  ? existing.watched_on
-                  : bulkDate;
-              const preservedWatchedAt =
-                existing?.watched && existing.watched_at
-                  ? existing.watched_at
-                  : nowIso;
-              // Respect each episode's existing "Do Not Add To Calendar" preference!
-              const preservedExclude =
-                existing !== undefined
-                  ? existing.exclude_from_calendar
-                  : defaultExcludeFromCalendar;
-
-              allRows.push({
-                user_id: user.id,
-                series_tmdb_id: seriesId,
-                series_title: seriesTitle.trim().slice(0, 200),
-                series_poster_path: seriesPosterPath,
-                season_number: season.season_number,
-                episode_number: ep.episode_number,
-                episode_tmdb_id: ep.id,
-                episode_name: ep.name.trim().slice(0, 200),
-                still_path: ep.still_path,
-                runtime_minutes:
-                  typeof ep.runtime === 'number' && ep.runtime >= 0
-                    ? Math.round(ep.runtime)
-                    : null,
-                watched: true,
-                watched_on: preservedWatchedOn,
-                watched_at: preservedWatchedAt,
-                exclude_from_calendar: preservedExclude,
-              });
+          for (let j = 0; j < settled.length; j += 1) {
+            const res = settled[j];
+            const seasonMeta = chunk[j];
+            if (res.status === 'fulfilled') {
+              pushSeasonEpisodes(res.value);
+            } else {
+              // Retry once before marking the season as failed
+              try {
+                const retry = await fetchTvSeasonDetails(seriesId, seasonMeta.season_number);
+                pushSeasonEpisodes(retry);
+              } catch {
+                failedSeasons.push(seasonMeta.season_number);
+              }
             }
           }
         }
 
         if (allRows.length === 0) {
-          return { data: { markedCount: 0 }, error: null };
+          return {
+            data: { markedCount: 0, totalSeasons: regularSeasons.length, failedSeasons },
+            error:
+              failedSeasons.length > 0
+                ? `Could Not Load Season Data From TMDB (Seasons: ${failedSeasons.join(', ')}).`
+                : null,
+          };
         }
 
         // Upsert in chunks of 100 to avoid oversized payloads on long-running series
@@ -722,7 +861,17 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
           return Array.from(map.values());
         });
         recordLastUpdated(nowIso);
-        return { data: { markedCount: savedRows.length }, error: null };
+        return {
+          data: {
+            markedCount: savedRows.length,
+            totalSeasons: regularSeasons.length,
+            failedSeasons,
+          },
+          error:
+            failedSeasons.length > 0
+              ? `Marked ${savedRows.length} Episodes, But Season ${failedSeasons.join(', ')} Could Not Be Loaded From TMDB.`
+              : null,
+        };
       } catch (err) {
         console.error('[WATCH AS][Tracker] Bulk Series Mark Failed:', err);
         return {
@@ -737,10 +886,8 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
     async (seriesId: number): Promise<ActionResult> => {
       if (!supabase || !user) return { error: 'Please Sign In To Track Episodes.' };
 
-      const affected = episodes.filter(
-        (e) => e.series_tmdb_id === seriesId && e.watched
-      );
-      if (!loading && affected.length === 0) return { error: null };
+      const hasAnyRow = episodes.some((e) => e.series_tmdb_id === seriesId);
+      if (!loading && !hasAnyRow) return { error: null };
 
       try {
         // Set watched=false while strictly preserving each episode's exclude_from_calendar preference
