@@ -88,6 +88,7 @@ interface TrackerContextValue {
   episodes: EpisodeProgressRecord[];
   mediaLogs: MovieWatchLogRecord[];
   loading: boolean;
+  hydrated: boolean;
   error: string | null;
   missingTables: boolean;
   refreshTracker: () => Promise<void>;
@@ -203,8 +204,10 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
   const [episodes, setEpisodes] = useState<EpisodeProgressRecord[]>([]);
   const [mediaLogs, setMediaLogs] = useState<MovieWatchLogRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [missingTables, setMissingTables] = useState(false);
+  const hydrated = Boolean(userId && loadedUserId === userId);
 
   // Live refs & sequence counters prevent stale background refreshes or rapid mutations
   // from ever overwriting newer persisted watch progress.
@@ -248,6 +251,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       refreshSeqRef.current += 1;
       commitEpisodes([]);
       commitMediaLogs([]);
+      setLoadedUserId(null);
       setError(null);
       setMissingTables(false);
       return;
@@ -330,10 +334,12 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         commitMediaLogs(logRes.data);
       }
 
+      setLoadedUserId(userId);
       recordLastUpdated();
     } catch (err) {
       if (thisRefreshSeq !== refreshSeqRef.current) return;
       console.error('[WATCH AS][Tracker] Load Failed:', err);
+      setLoadedUserId(userId);
       setError(
         formatTrackerError(err, 'Could Not Load Episode & Calendar Data From Supabase.')
       );
@@ -1133,6 +1139,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       episodes,
       mediaLogs,
       loading,
+      hydrated,
       error,
       missingTables,
       refreshTracker,
@@ -1155,6 +1162,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       episodes,
       mediaLogs,
       loading,
+      hydrated,
       error,
       missingTables,
       refreshTracker,

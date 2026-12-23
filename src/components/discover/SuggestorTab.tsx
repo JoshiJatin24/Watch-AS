@@ -719,7 +719,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="font-display font-bold text-sm text-[#f6f2e8] truncate">
-                          {p.name}
+                          {toTitleCase(p.name)}
                         </p>
                         <div className="mt-1 flex flex-wrap items-center gap-2 font-mono-num text-[11px]">
                           <span
@@ -730,7 +730,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                           </span>
                           {p.known_for_titles.length > 0 && (
                             <span className="text-[#cdd8d1] truncate max-w-[260px]">
-                              {p.known_for_titles.join(', ')}
+                              {p.known_for_titles.map((t) => toTitleCase(t)).join(', ')}
                             </span>
                           )}
                         </div>
@@ -879,7 +879,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                             </div>
                             <div className="min-w-0 flex-1 space-y-1">
                               <p className="font-display font-bold text-sm text-[#f6f2e8] line-clamp-1 group-hover:text-[#ffd13b]">
-                                {p.name}
+                                {toTitleCase(p.name)}
                               </p>
                               <span
                                 className="inline-block ink-sharp px-1.5 py-0.5 rounded border border-[#0c0f0e] font-mono-num text-[10px] font-bold"
@@ -896,7 +896,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                               </span>
                               {p.known_for_titles.length > 0 && (
                                 <p className="text-[11px] text-[#a9bbb3] line-clamp-2">
-                                  {p.known_for_titles.join(', ')}
+                                  {p.known_for_titles.map((t) => toTitleCase(t)).join(', ')}
                                 </p>
                               )}
                             </div>

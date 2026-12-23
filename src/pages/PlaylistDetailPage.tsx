@@ -289,12 +289,6 @@ export const PlaylistDetailPage: React.FC = () => {
     try {
       if (nextWatched) {
         if (item.media_type === 'tv') {
-          pushToast({
-            title: `Marking "${item.title}" Watched`,
-            description: 'Syncing all seasons and episodes...',
-            tone: 'aqua',
-          });
-
           const epRes = await markAllSeriesEpisodesWatched(
             item.tmdb_id,
             item.title,
@@ -304,20 +298,12 @@ export const PlaylistDetailPage: React.FC = () => {
           );
 
           if (epRes.error && (epRes.data?.markedCount ?? 0) === 0) {
-            pushToast({
-              title: 'Could Not Mark Series Watched',
-              description: epRes.error,
-              tone: 'error',
-            });
+            console.error('[WATCH AS][Playlists] Could Not Mark Series Watched:', epRes.error);
             return;
           }
 
           if (epRes.error && epRes.data && epRes.data.failedSeasons.length > 0) {
-            pushToast({
-              title: 'Partial Season Sync Warning',
-              description: epRes.error,
-              tone: 'error',
-            });
+            console.error('[WATCH AS][Playlists] Partial Season Sync Warning:', epRes.error);
             return;
           }
 
@@ -334,29 +320,12 @@ export const PlaylistDetailPage: React.FC = () => {
           ]);
 
           if (plRes.error) {
-            pushToast({
-              title: 'Status Sync Failed',
-              description: plRes.error,
-              tone: 'error',
-            });
+            console.error('[WATCH AS][Playlists] Status Sync Failed:', plRes.error);
             return;
           }
 
           if (logRes.error) {
-            pushToast({
-              title: 'Watch Date Log Warning',
-              description: logRes.error,
-              tone: 'error',
-            });
-          } else {
-            pushToast({
-              title: `"${item.title}" Marked Watched`,
-              description:
-                epRes.data && epRes.data.markedCount > 0
-                  ? `${epRes.data.markedCount} episodes across ${epRes.data.totalSeasons} season${epRes.data.totalSeasons === 1 ? '' : 's'} synced.`
-                  : 'Added to Watch History & Calendar.',
-              tone: 'lime',
-            });
+            console.error('[WATCH AS][Playlists] Watch Date Log Warning:', logRes.error);
           }
           return;
         }
@@ -364,11 +333,7 @@ export const PlaylistDetailPage: React.FC = () => {
         // Movie: mark globally across playlists + record actual watch date/time (preserves exclude_from_calendar)
         const plRes = await setMediaWatchedGlobal(item.tmdb_id, 'movie', true);
         if (plRes.error) {
-          pushToast({
-            title: 'Could Not Mark Movie Watched',
-            description: plRes.error,
-            tone: 'error',
-          });
+          console.error('[WATCH AS][Playlists] Could Not Mark Movie Watched:', plRes.error);
           return;
         }
 
@@ -382,29 +347,13 @@ export const PlaylistDetailPage: React.FC = () => {
         });
 
         if (logRes.error) {
-          pushToast({
-            title: 'Calendar Log Warning',
-            description: logRes.error,
-            tone: 'error',
-          });
-        } else {
-          pushToast({
-            title: `"${item.title}" Marked Watched`,
-            description: existingLog?.exclude_from_calendar
-              ? 'Saved to History (kept hidden from Calendar).'
-              : 'Added to Watch History & Calendar.',
-            tone: 'lime',
-          });
+          console.error('[WATCH AS][Playlists] Calendar Log Warning:', logRes.error);
         }
       } else {
         // Unwatch globally + clear watch date/time (preserves exclude_from_calendar!)
         const plRes = await setMediaWatchedGlobal(item.tmdb_id, item.media_type, false);
         if (plRes.error) {
-          pushToast({
-            title: 'Could Not Update Status',
-            description: plRes.error,
-            tone: 'error',
-          });
+          console.error('[WATCH AS][Playlists] Could Not Update Status:', plRes.error);
           return;
         }
 
@@ -416,20 +365,10 @@ export const PlaylistDetailPage: React.FC = () => {
 
         const [logRes, epRes] = await Promise.all([logPromise, epPromise]);
         if (logRes.error || epRes.error) {
-          pushToast({
-            title: 'Partial Reset Warning',
-            description: logRes.error || epRes.error || undefined,
-            tone: 'error',
-          });
-        } else {
-          pushToast({
-            title: `"${item.title}" Marked Unwatched`,
-            description:
-              item.media_type === 'tv'
-                ? 'All seasons and episodes reset consistently.'
-                : 'Removed from active watch calendar and history.',
-            tone: 'tangerine',
-          });
+          console.error(
+            '[WATCH AS][Playlists] Partial Reset Warning:',
+            logRes.error || epRes.error
+          );
         }
       }
     } finally {
@@ -455,22 +394,8 @@ export const PlaylistDetailPage: React.FC = () => {
       nextExclude
     );
     if (res.error) {
-      pushToast({
-        title: 'Calendar Setting Failed',
-        description: res.error,
-        tone: 'error',
-      });
-      return;
+      console.error('[WATCH AS][Playlists] Calendar Setting Failed:', res.error);
     }
-    pushToast({
-      title: nextExclude
-        ? `Hidden "${item.title}" From Calendar`
-        : `Restored "${item.title}" To Calendar`,
-      description: nextExclude
-        ? 'Removed from Calendar & Calendar reports only. History and playlist stay intact.'
-        : 'Eligible watch activity is visible again without duplicates.',
-      tone: nextExclude ? 'tangerine' : 'aqua',
-    });
   };
 
   const handleChangeWatchedDate = async (item: PlaylistItem, nextDate: string) => {
@@ -484,14 +409,14 @@ export const PlaylistDetailPage: React.FC = () => {
       watched_on: nextDate,
     });
     if (res.error) {
-      pushToast({ title: 'Could Not Update Watch Date', description: res.error, tone: 'error' });
+      console.error('[WATCH AS][Playlists] Could Not Update Watch Date:', res.error);
       return;
     }
 
     if (item.media_type === 'tv') {
       const epRes = await updateSeriesWatchedDate(item.tmdb_id, nextDate);
       if (epRes.error) {
-        pushToast({ title: 'Episode Date Sync Failed', description: epRes.error, tone: 'error' });
+        console.error('[WATCH AS][Playlists] Episode Date Sync Failed:', epRes.error);
       }
     }
   };
@@ -529,7 +454,6 @@ export const PlaylistDetailPage: React.FC = () => {
     const ok = await copyTextToClipboard(formatPlaylistForCopy(playlist));
     if (ok) {
       setCopiedFlag(true);
-      pushToast({ title: `Copied "${playlist.name}"`, tone: 'lime' });
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
       }
@@ -538,7 +462,7 @@ export const PlaylistDetailPage: React.FC = () => {
         setCopiedFlag(false);
       }, 2000);
     } else {
-      pushToast({ title: 'Could Not Copy Playlist', tone: 'error' });
+      console.error('[WATCH AS][Playlists] Could Not Copy Playlist Text');
     }
   };
 

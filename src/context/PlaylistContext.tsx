@@ -62,6 +62,7 @@ function formatSupabaseError(err: unknown, fallback: string): string {
 interface PlaylistContextValue {
   playlists: PlaylistWithItems[];
   loading: boolean;
+  hydrated: boolean;
   error: string | null;
   refreshPlaylists: () => Promise<void>;
   createPlaylist: (
@@ -110,11 +111,14 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const { recordLastUpdated } = usePreferences();
   const [playlists, setPlaylists] = useState<PlaylistWithItems[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
+  const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const hydrated = Boolean(userId && loadedUserId === userId);
 
   const refreshPlaylists = useCallback(async () => {
     if (!supabase || !userId) {
       setPlaylists([]);
+      setLoadedUserId(null);
       setError(null);
       return;
     }
@@ -153,6 +157,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       if (typedPlaylists.length === 0) {
         setPlaylists([]);
+        setLoadedUserId(userId);
         recordLastUpdated();
         setLoading(false);
         return;
@@ -217,9 +222,11 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }));
 
       setPlaylists(combined);
+      setLoadedUserId(userId);
       recordLastUpdated();
     } catch (err) {
       console.error('[WATCH AS][Playlists] Load Failed:', err);
+      setLoadedUserId(userId);
       setError(
         formatSupabaseError(
           err,
@@ -820,6 +827,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     () => ({
       playlists,
       loading,
+      hydrated,
       error,
       refreshPlaylists,
       createPlaylist,
@@ -836,6 +844,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [
       playlists,
       loading,
+      hydrated,
       error,
       refreshPlaylists,
       createPlaylist,

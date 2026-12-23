@@ -32,8 +32,22 @@ function formatWatchtime(totalMinutes: number): string {
 }
 
 export const WatchHistoryTab: React.FC = () => {
-  const { playlists, loading } = usePlaylists();
-  const { episodes } = useTracker();
+  const {
+    playlists,
+    loading: playlistsLoading,
+    hydrated: playlistsHydrated,
+    error: playlistsError,
+  } = usePlaylists();
+  const {
+    episodes,
+    loading: trackerLoading,
+    hydrated: trackerHydrated,
+    error: trackerError,
+  } = useTracker();
+
+  const isTitlesLoading = !playlistsHydrated || playlistsLoading;
+  const isEpisodesLoading =
+    !playlistsHydrated || !trackerHydrated || playlistsLoading || trackerLoading;
 
   // Single source of truth: automatically aggregated from watched items across ALL playlists
   const stats = useMemo(() => computeLifetimeWatchStats(playlists), [playlists]);
@@ -205,27 +219,58 @@ export const WatchHistoryTab: React.FC = () => {
   const watchtimeDisplay =
     watchtimeInfo.totalMinutes > 0
       ? formatWatchtime(watchtimeInfo.totalMinutes)
-      : metadataLoading && stats.watchedTitles.length > 0
+      : (isEpisodesLoading || isTitlesLoading || metadataLoading)
         ? '…'
-        : '0m';
+        : (trackerError || playlistsError)
+          ? '—'
+          : '0m';
 
   const watchtimeCaption =
-    watchtimeInfo.totalMinutes === 0 && stats.watchedTitles.length === 0
-      ? 'No Watched Titles Yet'
-      : episodeAnalytics.totalEpisodesWatched > 0 && watchtimeInfo.includesSeriesEstimate
-        ? 'Episodes + Series Est.'
-        : episodeAnalytics.totalEpisodesWatched > 0
-          ? 'Exact Movies & Episodes'
-          : watchtimeInfo.includesSeriesEstimate
-            ? 'Est. From TMDB Runtimes'
-            : 'Exact TMDB Runtimes';
+    isEpisodesLoading || isTitlesLoading
+      ? 'Syncing Watch Progress'
+      : watchtimeInfo.totalMinutes === 0 && (trackerError || playlistsError)
+        ? 'Unable To Load Watch Time'
+        : watchtimeInfo.totalMinutes === 0 && stats.watchedTitles.length === 0
+          ? 'No Watched Titles Yet'
+          : episodeAnalytics.totalEpisodesWatched > 0 && watchtimeInfo.includesSeriesEstimate
+            ? 'Episodes + Series Est.'
+            : episodeAnalytics.totalEpisodesWatched > 0
+              ? 'Exact Movies & Episodes'
+              : watchtimeInfo.includesSeriesEstimate
+                ? 'Est. From TMDB Runtimes'
+                : 'Exact TMDB Runtimes';
+
+  const episodesDisplay =
+    episodeAnalytics.totalEpisodesWatched > 0
+      ? episodeAnalytics.totalEpisodesWatched
+      : isEpisodesLoading
+        ? '…'
+        : (trackerError || playlistsError)
+          ? '—'
+          : 0;
+
+  const episodesCaption =
+    episodeAnalytics.totalEpisodesWatched > 0
+      ? 'Tracked Across All Series'
+      : isEpisodesLoading
+        ? 'Loading Watch Progress'
+        : (trackerError || playlistsError)
+          ? 'Unable To Load Count'
+          : 'Tracked Across All Series';
 
   // Cohesive elevated 3D statistic cards sharing the cinematic /bg-inside.jpg backdrop with distinct subtle accents
   const statCards = [
     {
       label: 'Total Movies Watched',
-      value: loading && stats.totalWatched === 0 ? '…' : stats.moviesWatched,
-      subtitle: 'Unique Films Completed',
+      value:
+        stats.moviesWatched > 0
+          ? stats.moviesWatched
+          : isTitlesLoading
+            ? '…'
+            : playlistsError
+              ? '—'
+              : stats.moviesWatched,
+      subtitle: isTitlesLoading && stats.moviesWatched === 0 ? 'Loading Playlists' : 'Unique Films Completed',
       icon: Film,
       accent: '#c8ff2e',
       rim: '#80b300',
@@ -233,8 +278,8 @@ export const WatchHistoryTab: React.FC = () => {
     },
     {
       label: 'Total Episodes Watched',
-      value: episodeAnalytics.totalEpisodesWatched,
-      subtitle: 'Tracked Across All Series',
+      value: episodesDisplay,
+      subtitle: episodesCaption,
       icon: Tv,
       accent: '#20e6d2',
       rim: '#009c8d',
@@ -242,8 +287,15 @@ export const WatchHistoryTab: React.FC = () => {
     },
     {
       label: 'Total Series Completed',
-      value: loading && stats.totalWatched === 0 ? '…' : stats.seriesCompleted,
-      subtitle: 'Unique Series Completed',
+      value:
+        stats.seriesCompleted > 0
+          ? stats.seriesCompleted
+          : isTitlesLoading
+            ? '…'
+            : playlistsError
+              ? '—'
+              : stats.seriesCompleted,
+      subtitle: isTitlesLoading && stats.seriesCompleted === 0 ? 'Loading Playlists' : 'Unique Series Completed',
       icon: Clapperboard,
       accent: '#ffd13b',
       rim: '#b98900',
@@ -372,10 +424,19 @@ export const WatchHistoryTab: React.FC = () => {
         </section>
       )}
 
+      {(trackerError || playlistsError) && (
+        <div
+          role="alert"
+          className="rounded-2xl border-2 border-[#e63946] bg-[#210d10]/90 p-4 text-xs sm:text-sm text-[#ffe3e6]"
+        >
+          {trackerError || playlistsError}
+        </div>
+      )}
+
       {/* ============================================================
           EMPTY PROMPT IF NO WATCHED TITLES YET
           ============================================================ */}
-      {!loading && stats.totalTitlesWatched === 0 && (
+      {!isTitlesLoading && !playlistsError && stats.totalTitlesWatched === 0 && (
         <section className="starting-title-stage-bg rounded-[30px] border-2 border-[#ffd13b]/55 p-10 sm:p-14 text-center space-y-4">
           <h3 className="font-display font-black text-2xl sm:text-3xl text-[#f6f2e8] headline-extrude">
             Mark Titles Watched In Your Playlists

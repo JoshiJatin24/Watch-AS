@@ -160,7 +160,7 @@ export const PersonFilmographyView: React.FC<PersonFilmographyViewProps> = ({
             {profileUrl && !photoFailed ? (
               <img
                 src={profileUrl}
-                alt={person.name}
+                alt={toTitleCase(person.name)}
                 onError={() => setPhotoFailed(true)}
                 className="w-full h-full object-cover object-top"
               />
@@ -195,14 +195,14 @@ export const PersonFilmographyView: React.FC<PersonFilmographyViewProps> = ({
               {person.place_of_birth && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-lg border border-[#354a45] bg-[#111b1a] text-[#cdd8d1] max-w-full">
                   <MapPin size={12} className="text-[#ffd13b] shrink-0" />
-                  <span className="truncate">{person.place_of_birth}</span>
+                  <span className="truncate">{toTitleCase(person.place_of_birth)}</span>
                 </span>
               )}
             </div>
 
             {/* Name */}
             <h2 className="font-display font-black text-2xl sm:text-4xl lg:text-[2.6rem] text-[#f6f2e8] leading-[1.08] tracking-[-0.03em] break-words">
-              {person.name}
+              {toTitleCase(person.name)}
             </h2>
 
             {/* Compact Verified Credit Counts */}
@@ -228,12 +228,12 @@ export const PersonFilmographyView: React.FC<PersonFilmographyViewProps> = ({
             {/* Biography */}
             {person.biography ? (
               <p className="text-sm leading-relaxed text-[#d4dfda] max-w-3xl mx-auto md:mx-0 line-clamp-4">
-                {person.biography}
+                {toTitleCase(person.biography)}
               </p>
             ) : (
               !loading && (
                 <p className="text-xs text-[#9cb0a8]">
-                  Biography is not available on TMDB for this person.
+                  Biography Is Not Available On TMDB For This Person.
                 </p>
               )
             )}
@@ -264,7 +264,7 @@ export const PersonFilmographyView: React.FC<PersonFilmographyViewProps> = ({
               Verified Cast &amp; Directing Credits
             </p>
             <h3 className="font-display font-black text-xl sm:text-3xl text-[#f6f2e8] break-words">
-              {person.name} Filmography ({filteredCredits.length})
+              {toTitleCase(person.name)} Filmography ({filteredCredits.length})
             </h3>
           </div>
 
@@ -426,11 +426,11 @@ export const PersonFilmographyView: React.FC<PersonFilmographyViewProps> = ({
                         {isTv ? 'TV Series' : 'Movie'} · {formatReleaseYear(item.release_date)}
                       </span>
                       <h4 className="font-display font-bold text-sm text-[#f6f2e8] line-clamp-2 group-hover:text-[#ffd13b] transition-colors break-words">
-                        {item.title}
+                        {toTitleCase(item.title)}
                       </h4>
                       {character && (
                         <p className="text-[11px] text-[#a9bbb3] line-clamp-1">
-                          As {character}
+                          As {toTitleCase(character)}
                         </p>
                       )}
                     </div>

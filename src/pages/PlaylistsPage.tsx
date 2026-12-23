@@ -77,10 +77,8 @@ export const PlaylistsPage: React.FC = () => {
   const handleCopy = async (playlist: PlaylistWithItems) => {
     const text = formatPlaylistForCopy(playlist);
     const ok = await copyTextToClipboard(text);
-    if (ok) {
-      pushToast({ title: `Copied "${playlist.name}"`, tone: 'lime' });
-    } else {
-      pushToast({ title: 'Could Not Copy Playlist', tone: 'error' });
+    if (!ok) {
+      console.error('[WATCH AS][Playlists] Could Not Copy Playlist Text');
     }
   };
 

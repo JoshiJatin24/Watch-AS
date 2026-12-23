@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { usePlaylists } from '../../context/PlaylistContext';
 import { useTracker } from '../../context/TrackerContext';
-import { usePreferences } from '../../context/PreferencesContext';
 import { getStillUrl } from '../../lib/tmdb';
 import {
   formatCalendarDate,
@@ -48,12 +47,12 @@ interface CalendarActivityItem {
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const WatchCalendarView: React.FC = () => {
-  const { playlists } = usePlaylists();
-  const { pushToast } = usePreferences();
+  const { playlists, loading: playlistsLoading, hydrated: playlistsHydrated } = usePlaylists();
   const {
     episodes,
     mediaLogs,
     loading,
+    hydrated: trackerHydrated,
     error,
     missingTables,
     refreshTracker,
@@ -62,6 +61,7 @@ export const WatchCalendarView: React.FC = () => {
     updateMediaWatchedDate,
     toggleMediaCalendarExclusion,
   } = useTracker();
+  const calendarLoading = loading || playlistsLoading || !trackerHydrated || !playlistsHydrated;
 
   const initialYm = useMemo(() => getCurrentIstYearMonth(), []);
   const todayIso = useMemo(() => getTodayIstIso(), []);
@@ -288,13 +288,7 @@ export const WatchCalendarView: React.FC = () => {
         true
       );
       if (res.error) {
-        pushToast({ title: 'Could Not Hide Episode', description: res.error, tone: 'error' });
-      } else {
-        pushToast({
-          title: `Hidden ${item.subtitle}`,
-          description: 'Removed from Calendar only. Watch History stays intact.',
-          tone: 'tangerine',
-        });
+        console.error('[WATCH AS][Calendar] Hide Episode Failed:', res.error);
       }
     } else {
       const res = await toggleMediaCalendarExclusion(
@@ -309,13 +303,7 @@ export const WatchCalendarView: React.FC = () => {
         true
       );
       if (res.error) {
-        pushToast({ title: 'Could Not Hide Movie', description: res.error, tone: 'error' });
-      } else {
-        pushToast({
-          title: `Hidden "${item.title}"`,
-          description: 'Removed from Calendar only. Watch History stays intact.',
-          tone: 'tangerine',
-        });
+        console.error('[WATCH AS][Calendar] Hide Movie Failed:', res.error);
       }
     }
     setBusyId(null);
@@ -336,14 +324,14 @@ export const WatchCalendarView: React.FC = () => {
         nextDate
       );
       if (res.error) {
-        pushToast({ title: 'Date Update Failed', description: res.error, tone: 'error' });
+        console.error('[WATCH AS][Calendar] Episode Date Update Failed:', res.error);
       } else {
         setSelectedDate(nextDate);
       }
     } else {
       const res = await updateMediaWatchedDate(item.tmdbId, 'movie', nextDate);
       if (res.error) {
-        pushToast({ title: 'Date Update Failed', description: res.error, tone: 'error' });
+        console.error('[WATCH AS][Calendar] Movie Date Update Failed:', res.error);
       } else {
         setSelectedDate(nextDate);
       }
@@ -618,7 +606,7 @@ export const WatchCalendarView: React.FC = () => {
         </div>
       )}
 
-      {loading && visibleActivities.length === 0 ? (
+      {calendarLoading && visibleActivities.length === 0 ? (
         <CinemaLoader compact label="Loading Watch Calendar" />
       ) : viewMode === 'calendar' ? (
         /* ============================================================
