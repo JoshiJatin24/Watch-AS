@@ -9,6 +9,8 @@ import React, {
 } from 'react';
 import type {
   EpisodeProgressRecord,
+  ManualWatchEntry,
+  ManualWatchEntryInput,
   MediaType,
   MovieWatchLogRecord,
 } from '../types';
@@ -87,10 +89,12 @@ export interface UpsertMediaLogParams {
 interface TrackerContextValue {
   episodes: EpisodeProgressRecord[];
   mediaLogs: MovieWatchLogRecord[];
+  manualEntries: ManualWatchEntry[];
   loading: boolean;
   hydrated: boolean;
   error: string | null;
   missingTables: boolean;
+  manualMissingTable: boolean;
   refreshTracker: () => Promise<void>;
   getEpisodeRecord: (
     seriesId: number,
@@ -147,6 +151,18 @@ interface TrackerContextValue {
     tmdbId: number,
     mediaType: MediaType
   ) => Promise<ActionResult>;
+  addManualWatchEntry: (
+    input: ManualWatchEntryInput
+  ) => Promise<ActionResult<ManualWatchEntry>>;
+  updateManualWatchDate: (
+    id: string,
+    watchedOn: string
+  ) => Promise<ActionResult<ManualWatchEntry>>;
+  toggleManualCalendarExclusion: (
+    id: string,
+    excludeFromCalendar: boolean
+  ) => Promise<ActionResult<ManualWatchEntry>>;
+  deleteManualWatchEntry: (id: string) => Promise<ActionResult>;
 }
 
 const TrackerContext = createContext<TrackerContextValue | null>(null);
@@ -154,7 +170,7 @@ const TrackerContext = createContext<TrackerContextValue | null>(null);
 const FETCH_PAGE_SIZE = 500;
 
 async function fetchAllUserRows<T extends { id: string }>(
-  table: 'episode_progress' | 'movie_watch_logs',
+  table: 'episode_progress' | 'movie_watch_logs' | 'manual_watch_entries',
   columns: string,
   userId: string
 ): Promise<{ data: T[]; error: { code?: string; message?: string } | null }> {
@@ -203,18 +219,38 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const [episodes, setEpisodes] = useState<EpisodeProgressRecord[]>([]);
   const [mediaLogs, setMediaLogs] = useState<MovieWatchLogRecord[]>([]);
+  const [manualEntries, setManualEntries] = useState<ManualWatchEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [missingTables, setMissingTables] = useState(false);
+  const [manualMissingTable, setManualMissingTable] = useState(false);
   const hydrated = Boolean(userId && loadedUserId === userId);
 
   // Live refs & sequence counters prevent stale background refreshes or rapid mutations
   // from ever overwriting newer persisted watch progress.
   const episodesRef = useRef<EpisodeProgressRecord[]>([]);
   const mediaLogsRef = useRef<MovieWatchLogRecord[]>([]);
+  const manualEntriesRef = useRef<ManualWatchEntry[]>([]);
+  const deletedManualIdsRef = useRef<Set<string>>(new Set());
+  const manualMutationVersionRef = useRef(0);
   const refreshSeqRef = useRef(0);
   const mutationVersionRef = useRef(0);
+
+  const commitManualEntries = useCallback(
+    (
+      updater:
+        | ManualWatchEntry[]
+        | ((prev: ManualWatchEntry[]) => ManualWatchEntry[])
+    ) => {
+      setManualEntries((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        manualEntriesRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
 
   const commitEpisodes = useCallback(
     (
@@ -251,20 +287,24 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       refreshSeqRef.current += 1;
       commitEpisodes([]);
       commitMediaLogs([]);
+      commitManualEntries([]);
+      deletedManualIdsRef.current.clear();
       setLoadedUserId(null);
       setError(null);
       setMissingTables(false);
+      setManualMissingTable(false);
       return;
     }
 
     const thisRefreshSeq = ++refreshSeqRef.current;
     const mutationVersionAtStart = mutationVersionRef.current;
+    const manualMutationVersionAtStart = manualMutationVersionRef.current;
     setLoading(true);
     setError(null);
     setMissingTables(false);
 
     try {
-      const [epRes, logRes] = await Promise.all([
+      const [epRes, logRes, manualRes] = await Promise.all([
         fetchAllUserRows<EpisodeProgressRecord>(
           'episode_progress',
           'id, user_id, series_tmdb_id, series_title, series_poster_path, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched, watched_on, watched_at, exclude_from_calendar, created_at, updated_at',
@@ -275,10 +315,44 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
           'id, user_id, tmdb_id, media_type, title, poster_path, release_date, runtime_minutes, watched_on, watched_at, exclude_from_calendar, created_at, updated_at',
           userId
         ),
+        fetchAllUserRows<ManualWatchEntry>(
+          'manual_watch_entries',
+          'id, user_id, media_type, tmdb_id, title, poster_path, release_date, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched_on, watched_at, exclude_from_calendar, entry_source, created_at, updated_at',
+          userId
+        ),
       ]);
 
       // Ignore superseded refresh responses
       if (thisRefreshSeq !== refreshSeqRef.current) return;
+
+      const missingManual =
+        manualRes.error &&
+        (manualRes.error.code === '42P01' || manualRes.error.code === 'PGRST205');
+      setManualMissingTable(Boolean(missingManual));
+      if (!manualRes.error) {
+        if (manualMutationVersionRef.current !== manualMutationVersionAtStart) {
+          commitManualEntries((prev) => {
+            const merged = new Map<string, ManualWatchEntry>();
+            for (const row of manualRes.data) {
+              if (!deletedManualIdsRef.current.has(row.id)) {
+                merged.set(row.id, row);
+              }
+            }
+            for (const row of prev) {
+              const fetched = merged.get(row.id);
+              if (!fetched || Date.parse(row.updated_at) >= Date.parse(fetched.updated_at)) {
+                merged.set(row.id, row);
+              }
+            }
+            return Array.from(merged.values());
+          });
+        } else {
+          deletedManualIdsRef.current.clear();
+          commitManualEntries(manualRes.data);
+        }
+      } else if (!missingManual) {
+        console.error('[WATCH AS][Tracker] Manual Entries Load Failed:', manualRes.error);
+      }
 
       const missingEp =
         epRes.error &&
@@ -348,7 +422,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
         setLoading(false);
       }
     }
-  }, [userId, recordLastUpdated, commitEpisodes, commitMediaLogs]);
+  }, [userId, recordLastUpdated, commitEpisodes, commitMediaLogs, commitManualEntries]);
 
   useEffect(() => {
     void refreshTracker();
@@ -1134,14 +1208,275 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
     [user, mediaLogMap, upsertMediaLog]
   );
 
+  const addManualWatchEntry = useCallback(
+    async (
+      input: ManualWatchEntryInput
+    ): Promise<ActionResult<ManualWatchEntry>> => {
+      if (!supabase || !user) {
+        return { error: 'Please Sign In To Add Manual Watch Entries.' };
+      }
+      const cleanDate = input.watched_on?.slice(0, 10) || '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+        return { error: 'Please Select A Valid Watch Date.' };
+      }
+
+      const isTv = input.media_type === 'tv';
+      if (isTv) {
+        if (
+          typeof input.season_number !== 'number' ||
+          input.season_number < 0 ||
+          typeof input.episode_number !== 'number' ||
+          input.episode_number < 1
+        ) {
+          return { error: 'Please Select Both A Season And An Episode.' };
+        }
+      }
+
+      // Guard against duplicate manual entry on the exact same date
+      const duplicateManual = manualEntriesRef.current.find((entry) => {
+        if (
+          entry.media_type !== input.media_type ||
+          entry.tmdb_id !== input.tmdb_id ||
+          entry.watched_on.slice(0, 10) !== cleanDate
+        ) {
+          return false;
+        }
+        if (isTv) {
+          return (
+            entry.season_number === input.season_number &&
+            entry.episode_number === input.episode_number
+          );
+        }
+        return true;
+      });
+
+      if (duplicateManual) {
+        return {
+          error: isTv
+            ? 'This Episode Is Already Manually Logged For That Date.'
+            : 'This Movie Is Already Manually Logged For That Date.',
+        };
+      }
+
+      // Best-effort runtime lookup for movies when not supplied
+      let runtime =
+        typeof input.runtime_minutes === 'number' && input.runtime_minutes >= 0
+          ? Math.round(input.runtime_minutes)
+          : null;
+      if (runtime === null && !isTv && isTmdbConfigured) {
+        try {
+          const meta = await fetchMediaDetailedMetadata(input.tmdb_id, 'movie');
+          if (meta.runtime && meta.runtime > 0) runtime = meta.runtime;
+        } catch {
+          // Leave null gracefully
+        }
+      }
+
+      const payload = {
+        user_id: user.id,
+        media_type: input.media_type,
+        tmdb_id: input.tmdb_id,
+        title: input.title.trim().slice(0, 200),
+        poster_path: input.poster_path,
+        release_date: input.release_date,
+        season_number: isTv ? input.season_number! : null,
+        episode_number: isTv ? input.episode_number! : null,
+        episode_tmdb_id: isTv ? input.episode_tmdb_id ?? null : null,
+        episode_name: isTv ? (input.episode_name || '').trim().slice(0, 200) : '',
+        still_path: isTv ? input.still_path ?? null : null,
+        runtime_minutes: runtime,
+        watched_on: cleanDate,
+        watched_at: new Date().toISOString(),
+        exclude_from_calendar: false,
+        entry_source: 'manual' as const,
+      };
+
+      try {
+        const { data, error: insErr } = await supabase
+          .from('manual_watch_entries')
+          .insert(payload)
+          .select(
+            'id, user_id, media_type, tmdb_id, title, poster_path, release_date, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched_on, watched_at, exclude_from_calendar, entry_source, created_at, updated_at'
+          )
+          .single();
+
+        if (insErr) {
+          if (insErr.code === '42P01' || insErr.code === 'PGRST205') {
+            setManualMissingTable(true);
+            return {
+              error:
+                'Manual Watch Table Missing: Run supabase/migrations/009_manual_watch_entries.sql In Your Supabase SQL Editor.',
+            };
+          }
+          if (insErr.code === '23505') {
+            return {
+              error: isTv
+                ? 'This Episode Is Already Manually Logged For That Date.'
+                : 'This Movie Is Already Manually Logged For That Date.',
+            };
+          }
+          throw insErr;
+        }
+
+        const saved = data as ManualWatchEntry;
+        mutationVersionRef.current += 1;
+        manualMutationVersionRef.current += 1;
+        commitManualEntries((prev) => [saved, ...prev]);
+        recordLastUpdated(saved.updated_at);
+        return { data: saved, error: null };
+      } catch (err) {
+        console.error('[WATCH AS][Tracker] Manual Entry Insert Failed:', err);
+        return { error: formatTrackerError(err, 'Could Not Save Manual Watch Entry.') };
+      }
+    },
+    [user, commitManualEntries, recordLastUpdated]
+  );
+
+  const updateManualWatchDate = useCallback(
+    async (
+      id: string,
+      watchedOn: string
+    ): Promise<ActionResult<ManualWatchEntry>> => {
+      if (!supabase || !user) {
+        return { error: 'Please Sign In To Update Watch Dates.' };
+      }
+      const cleanDate = watchedOn.slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+        return { error: 'Please Select A Valid Watch Date.' };
+      }
+
+      const existing = manualEntriesRef.current.find((e) => e.id === id);
+      if (!existing) return { error: 'Manual Entry Not Found.' };
+
+      const duplicate = manualEntriesRef.current.find((e) => {
+        if (e.id === id) return false;
+        if (
+          e.media_type !== existing.media_type ||
+          e.tmdb_id !== existing.tmdb_id ||
+          e.watched_on.slice(0, 10) !== cleanDate
+        ) {
+          return false;
+        }
+        if (existing.media_type === 'tv') {
+          return (
+            e.season_number === existing.season_number &&
+            e.episode_number === existing.episode_number
+          );
+        }
+        return true;
+      });
+
+      if (duplicate) {
+        return { error: 'An Identical Entry Already Exists On That Date.' };
+      }
+
+      try {
+        const { data, error: updErr } = await supabase
+          .from('manual_watch_entries')
+          .update({ watched_on: cleanDate })
+          .eq('id', id)
+          .eq('user_id', user.id)
+          .select(
+            'id, user_id, media_type, tmdb_id, title, poster_path, release_date, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched_on, watched_at, exclude_from_calendar, entry_source, created_at, updated_at'
+          )
+          .single();
+
+        if (updErr) {
+          if (updErr.code === '23505') {
+            return { error: 'An Identical Entry Already Exists On That Date.' };
+          }
+          throw updErr;
+        }
+
+        const saved = data as ManualWatchEntry;
+        mutationVersionRef.current += 1;
+        manualMutationVersionRef.current += 1;
+        commitManualEntries((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
+        recordLastUpdated(saved.updated_at);
+        return { data: saved, error: null };
+      } catch (err) {
+        console.error('[WATCH AS][Tracker] Manual Date Update Failed:', err);
+        return { error: formatTrackerError(err, 'Could Not Update Watch Date.') };
+      }
+    },
+    [user, commitManualEntries, recordLastUpdated]
+  );
+
+  const toggleManualCalendarExclusion = useCallback(
+    async (
+      id: string,
+      excludeFromCalendar: boolean
+    ): Promise<ActionResult<ManualWatchEntry>> => {
+      if (!supabase || !user) {
+        return { error: 'Please Sign In To Save Calendar Settings.' };
+      }
+
+      try {
+        const { data, error: updErr } = await supabase
+          .from('manual_watch_entries')
+          .update({ exclude_from_calendar: excludeFromCalendar })
+          .eq('id', id)
+          .eq('user_id', user.id)
+          .select(
+            'id, user_id, media_type, tmdb_id, title, poster_path, release_date, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched_on, watched_at, exclude_from_calendar, entry_source, created_at, updated_at'
+          )
+          .single();
+
+        if (updErr) throw updErr;
+
+        const saved = data as ManualWatchEntry;
+        mutationVersionRef.current += 1;
+        manualMutationVersionRef.current += 1;
+        commitManualEntries((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
+        recordLastUpdated(saved.updated_at);
+        return { data: saved, error: null };
+      } catch (err) {
+        console.error('[WATCH AS][Tracker] Manual Visibility Toggle Failed:', err);
+        return { error: formatTrackerError(err, 'Could Not Update Calendar Visibility.') };
+      }
+    },
+    [user, commitManualEntries, recordLastUpdated]
+  );
+
+  const deleteManualWatchEntry = useCallback(
+    async (id: string): Promise<ActionResult> => {
+      if (!supabase || !user) {
+        return { error: 'Please Sign In To Delete Manual Entries.' };
+      }
+
+      try {
+        const { error: delErr } = await supabase
+          .from('manual_watch_entries')
+          .delete()
+          .eq('id', id)
+          .eq('user_id', user.id);
+
+        if (delErr) throw delErr;
+
+        mutationVersionRef.current += 1;
+        manualMutationVersionRef.current += 1;
+        deletedManualIdsRef.current.add(id);
+        commitManualEntries((prev) => prev.filter((e) => e.id !== id));
+        recordLastUpdated();
+        return { error: null };
+      } catch (err) {
+        console.error('[WATCH AS][Tracker] Manual Delete Failed:', err);
+        return { error: formatTrackerError(err, 'Could Not Delete Manual Entry.') };
+      }
+    },
+    [user, commitManualEntries, recordLastUpdated]
+  );
+
   const value = useMemo<TrackerContextValue>(
     () => ({
       episodes,
       mediaLogs,
+      manualEntries,
       loading,
       hydrated,
       error,
       missingTables,
+      manualMissingTable,
       refreshTracker,
       getEpisodeRecord,
       getSeriesEpisodeStats,
@@ -1157,14 +1492,20 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       toggleMediaCalendarExclusion,
       updateMediaWatchedDate,
       removeMediaWatchedDate,
+      addManualWatchEntry,
+      updateManualWatchDate,
+      toggleManualCalendarExclusion,
+      deleteManualWatchEntry,
     }),
     [
       episodes,
       mediaLogs,
+      manualEntries,
       loading,
       hydrated,
       error,
       missingTables,
+      manualMissingTable,
       refreshTracker,
       getEpisodeRecord,
       getSeriesEpisodeStats,
@@ -1180,6 +1521,10 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       toggleMediaCalendarExclusion,
       updateMediaWatchedDate,
       removeMediaWatchedDate,
+      addManualWatchEntry,
+      updateManualWatchDate,
+      toggleManualCalendarExclusion,
+      deleteManualWatchEntry,
     ]
   );
 

@@ -9,7 +9,9 @@ import {
   Film,
   LayoutGrid,
   List,
+  Plus,
   RefreshCw,
+  Trash2,
   Tv,
 } from 'lucide-react';
 import { usePlaylists } from '../../context/PlaylistContext';
@@ -23,12 +25,17 @@ import {
   getTodayIstIso,
   MONTH_NAMES,
 } from '../../lib/dateTz';
+import type { EpisodeProgressRecord, MovieWatchLogRecord } from '../../types';
 import { PosterArtwork } from '../PosterArtwork';
 import { CinemaLoader } from '../CinemaLoader';
+import { ConfirmModal } from '../ConfirmModal';
 import { YearlyViewingReport } from './YearlyViewingReport';
+import { AddManualWatchModal } from './AddManualWatchModal';
 
 interface CalendarActivityItem {
   id: string;
+  source: 'playlist' | 'manual';
+  manualEntryId?: string;
   kind: 'movie' | 'episode';
   date: string; // YYYY-MM-DD (Asia/Kolkata)
   title: string;
@@ -51,6 +58,7 @@ export const WatchCalendarView: React.FC = () => {
   const {
     episodes,
     mediaLogs,
+    manualEntries,
     loading,
     hydrated: trackerHydrated,
     error,
@@ -60,6 +68,9 @@ export const WatchCalendarView: React.FC = () => {
     toggleEpisodeCalendarExclusion,
     updateMediaWatchedDate,
     toggleMediaCalendarExclusion,
+    updateManualWatchDate,
+    toggleManualCalendarExclusion,
+    deleteManualWatchEntry,
   } = useTracker();
   const calendarLoading = loading || playlistsLoading || !trackerHydrated || !playlistsHydrated;
 
@@ -71,6 +82,9 @@ export const WatchCalendarView: React.FC = () => {
   const [selectedDate, setSelectedDate] = useState<string>(todayIso);
   const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [manualToDelete, setManualToDelete] = useState<CalendarActivityItem | null>(null);
+  const [deletingManual, setDeletingManual] = useState(false);
 
   // Single Source of Truth: track watched items AND active playlist TV series IDs
   // so orphaned episode_progress rows from series not in any playlist never appear.
@@ -98,8 +112,9 @@ export const WatchCalendarView: React.FC = () => {
   }, [mediaLogs]);
 
   // Calendar-visible raw records (shared by YearlyViewingReport + Monthly Calendar Grid + List View)
+  // Coexists cleanly with strictly separate manual_watch_entries records.
   const { visibleEpisodes, visibleMovies, hiddenCount } = useMemo(() => {
-    const vEps = episodes.filter(
+    const playlistEps = episodes.filter(
       (ep) =>
         ep.watched &&
         playlistSeriesIds.has(ep.series_tmdb_id) &&
@@ -107,7 +122,7 @@ export const WatchCalendarView: React.FC = () => {
         !hiddenSeriesIds.has(ep.series_tmdb_id) &&
         Boolean(ep.watched_on)
     );
-    const vMovies = mediaLogs.filter(
+    const playlistMovies = mediaLogs.filter(
       (log) =>
         log.media_type === 'movie' &&
         !log.exclude_from_calendar &&
@@ -115,6 +130,49 @@ export const WatchCalendarView: React.FC = () => {
         Boolean(log.watched_on) &&
         playlistWatchedKeys.has(`movie:${log.tmdb_id}`)
     );
+
+    const manualVisibleEps: EpisodeProgressRecord[] = [];
+    const manualVisibleMovies: MovieWatchLogRecord[] = [];
+    for (const m of manualEntries) {
+      if (m.exclude_from_calendar || !m.watched_on) continue;
+      if (m.media_type === 'tv' && m.season_number !== null && m.episode_number !== null) {
+        manualVisibleEps.push({
+          id: `manual:${m.id}`,
+          user_id: m.user_id,
+          series_tmdb_id: m.tmdb_id,
+          series_title: m.title,
+          series_poster_path: m.poster_path,
+          season_number: m.season_number,
+          episode_number: m.episode_number,
+          episode_tmdb_id: m.episode_tmdb_id,
+          episode_name: m.episode_name,
+          still_path: m.still_path,
+          runtime_minutes: m.runtime_minutes,
+          watched: true,
+          watched_on: m.watched_on,
+          watched_at: m.watched_at,
+          exclude_from_calendar: m.exclude_from_calendar,
+          created_at: m.created_at,
+          updated_at: m.updated_at,
+        });
+      } else if (m.media_type === 'movie') {
+        manualVisibleMovies.push({
+          id: `manual:${m.id}`,
+          user_id: m.user_id,
+          tmdb_id: m.tmdb_id,
+          media_type: 'movie',
+          title: m.title,
+          poster_path: m.poster_path,
+          release_date: m.release_date,
+          runtime_minutes: m.runtime_minutes,
+          watched_on: m.watched_on,
+          watched_at: m.watched_at,
+          exclude_from_calendar: m.exclude_from_calendar,
+          created_at: m.created_at,
+          updated_at: m.updated_at,
+        });
+      }
+    }
 
     const hiddenKeys = new Set<string>();
     for (const log of mediaLogs) {
@@ -135,24 +193,33 @@ export const WatchCalendarView: React.FC = () => {
         hiddenKeys.add(`ep:${ep.id}`);
       }
     }
+    for (const m of manualEntries) {
+      if (m.exclude_from_calendar) {
+        hiddenKeys.add(`manual:${m.id}`);
+      }
+    }
 
     return {
-      visibleEpisodes: vEps,
-      visibleMovies: vMovies,
+      visibleEpisodes: [...playlistEps, ...manualVisibleEps],
+      visibleMovies: [...playlistMovies, ...manualVisibleMovies],
       hiddenCount: hiddenKeys.size,
     };
-  }, [episodes, mediaLogs, hiddenSeriesIds, hiddenMovieIds, playlistWatchedKeys, playlistSeriesIds]);
+  }, [episodes, mediaLogs, manualEntries, hiddenSeriesIds, hiddenMovieIds, playlistWatchedKeys, playlistSeriesIds]);
 
-  // Strictly include ONLY watched & non-hidden dated records synchronized with My Playlists
+  // Strictly include ONLY watched & non-hidden dated records (playlist + manual)
   const visibleActivities = useMemo<CalendarActivityItem[]>(() => {
     const items: CalendarActivityItem[] = [];
 
     for (const ep of visibleEpisodes) {
       if (!ep.watched_on) continue;
+      const isManual = ep.id.startsWith('manual:');
+      const manualId = isManual ? ep.id.slice('manual:'.length) : undefined;
       const code = formatEpisodeCode(ep.season_number, ep.episode_number);
       const epName = ep.episode_name || `Episode ${ep.episode_number}`;
       items.push({
-        id: `ep:${ep.id}`,
+        id: isManual ? ep.id : `ep:${ep.id}`,
+        source: isManual ? 'manual' : 'playlist',
+        manualEntryId: manualId,
         kind: 'episode',
         date: ep.watched_on.slice(0, 10),
         title: ep.series_title,
@@ -170,8 +237,12 @@ export const WatchCalendarView: React.FC = () => {
 
     for (const log of visibleMovies) {
       if (!log.watched_on) continue;
+      const isManual = log.id.startsWith('manual:');
+      const manualId = isManual ? log.id.slice('manual:'.length) : undefined;
       items.push({
-        id: `mv:${log.id}`,
+        id: isManual ? log.id : `mv:${log.id}`,
+        source: isManual ? 'manual' : 'playlist',
+        manualEntryId: manualId,
         kind: 'movie',
         date: log.watched_on.slice(0, 10),
         title: log.title,
@@ -266,6 +337,14 @@ export const WatchCalendarView: React.FC = () => {
 
   const handleHideFromCalendar = async (item: CalendarActivityItem) => {
     setBusyId(item.id);
+    if (item.source === 'manual' && item.manualEntryId) {
+      const res = await toggleManualCalendarExclusion(item.manualEntryId, true);
+      if (res.error) {
+        console.error('[WATCH AS][Calendar] Hide Manual Entry Failed:', res.error);
+      }
+      setBusyId(null);
+      return;
+    }
     if (
       item.kind === 'episode' &&
       item.seasonNumber !== undefined &&
@@ -312,6 +391,16 @@ export const WatchCalendarView: React.FC = () => {
   const handleDateEdit = async (item: CalendarActivityItem, nextDate: string) => {
     if (!nextDate) return;
     setBusyId(item.id);
+    if (item.source === 'manual' && item.manualEntryId) {
+      const res = await updateManualWatchDate(item.manualEntryId, nextDate);
+      if (res.error) {
+        console.error('[WATCH AS][Calendar] Manual Date Update Failed:', res.error);
+      } else {
+        setSelectedDate(nextDate);
+      }
+      setBusyId(null);
+      return;
+    }
     if (
       item.kind === 'episode' &&
       item.seasonNumber !== undefined &&
@@ -337,6 +426,17 @@ export const WatchCalendarView: React.FC = () => {
       }
     }
     setBusyId(null);
+  };
+
+  const handleConfirmDeleteManual = async () => {
+    if (!manualToDelete?.manualEntryId) return;
+    setDeletingManual(true);
+    const res = await deleteManualWatchEntry(manualToDelete.manualEntryId);
+    setDeletingManual(false);
+    setManualToDelete(null);
+    if (res.error) {
+      console.error('[WATCH AS][Calendar] Delete Manual Entry Failed:', res.error);
+    }
   };
 
   const renderActivityCard = (item: CalendarActivityItem) => {
@@ -395,6 +495,11 @@ export const WatchCalendarView: React.FC = () => {
                   {item.runtimeMinutes} Min
                 </span>
               ) : null}
+              {item.source === 'manual' && (
+                <span className="font-bold px-2 py-0.5 rounded-md border border-[#ffd13b]/45 bg-[#1b1709] text-[#ffd13b]">
+                  Manual
+                </span>
+              )}
             </div>
             <p className="font-display font-bold text-xs sm:text-sm text-[#f6f2e8] line-clamp-1">
               {item.title}
@@ -422,6 +527,18 @@ export const WatchCalendarView: React.FC = () => {
             <CalendarOff size={12} />
             Hide
           </button>
+          {item.source === 'manual' && item.manualEntryId && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setManualToDelete(item)}
+              aria-label={`Delete Manual Entry ${item.displayLine}`}
+              title="Delete Manual Entry"
+              className="btn-3d btn-3d-surface h-8 w-8 !p-0 hover:!border-[#e63946] hover:!text-[#ff6b7a]"
+            >
+              <Trash2 size={12} />
+            </button>
+          )}
         </div>
       </div>
     );
@@ -485,7 +602,7 @@ export const WatchCalendarView: React.FC = () => {
               </button>
             </div>
 
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               {viewMode === 'calendar' && (
                 <>
                   <button
@@ -513,6 +630,15 @@ export const WatchCalendarView: React.FC = () => {
                   </button>
                 </>
               )}
+
+              <button
+                type="button"
+                onClick={() => setManualModalOpen(true)}
+                className="btn-3d btn-3d-lime h-9 px-3.5 text-[11px] whitespace-nowrap shrink-0"
+              >
+                <Plus size={14} strokeWidth={2.8} />
+                Add Watched Title
+              </button>
 
               <button
                 type="button"
@@ -805,6 +931,31 @@ export const WatchCalendarView: React.FC = () => {
           )}
         </section>
       )}
+
+      <AddManualWatchModal
+        open={manualModalOpen}
+        defaultDate={selectedDate}
+        onAdded={(addedDate) => {
+          const match = addedDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          if (match) {
+            setViewYear(Number(match[1]));
+            setViewMonth(Number(match[2]) - 1);
+            setSelectedDate(addedDate);
+          }
+        }}
+        onClose={() => setManualModalOpen(false)}
+      />
+
+      <ConfirmModal
+        open={Boolean(manualToDelete)}
+        title={`Delete "${manualToDelete?.title ?? ''}"?`}
+        description="This removes only this manual watch entry from Calendar and History. Your playlists and other watch records remain untouched."
+        confirmLabel="Delete Entry"
+        tone="danger"
+        loading={deletingManual}
+        onConfirm={() => void handleConfirmDeleteManual()}
+        onCancel={() => setManualToDelete(null)}
+      />
     </div>
   );
 };

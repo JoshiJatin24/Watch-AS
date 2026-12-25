@@ -284,6 +284,43 @@ export interface MovieWatchLogRecord {
   updated_at: string;
 }
 
+export interface ManualWatchEntry {
+  id: string;
+  user_id: string;
+  media_type: MediaType;
+  tmdb_id: number;
+  title: string;
+  poster_path: string | null;
+  release_date: string | null;
+  season_number: number | null;
+  episode_number: number | null;
+  episode_tmdb_id: number | null;
+  episode_name: string;
+  still_path: string | null;
+  runtime_minutes: number | null;
+  watched_on: string; // YYYY-MM-DD in Asia/Kolkata
+  watched_at: string;
+  exclude_from_calendar: boolean;
+  entry_source: 'manual';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ManualWatchEntryInput {
+  media_type: MediaType;
+  tmdb_id: number;
+  title: string;
+  poster_path: string | null;
+  release_date: string | null;
+  season_number?: number | null;
+  episode_number?: number | null;
+  episode_tmdb_id?: number | null;
+  episode_name?: string;
+  still_path?: string | null;
+  runtime_minutes?: number | null;
+  watched_on: string;
+}
+
 export type NewsCategoryId =
   | 'all'
   | 'bollywood'

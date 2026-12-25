@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -15,6 +15,10 @@ import { computeLifetimeWatchStats, useWatchedMetadata } from '../../lib/watched
 import { buildTasteProfile } from '../../lib/recommendationEngine';
 import { rankGenresByCount } from '../../lib/genreRanking';
 import { toTitleCase } from '../../lib/format';
+import { formatCalendarDate, formatEpisodeCode } from '../../lib/dateTz';
+import { getStillUrl } from '../../lib/tmdb';
+import { PosterArtwork } from '../PosterArtwork';
+import type { WatchedUniqueTitle } from '../../types';
 
 function formatWatchtime(totalMinutes: number): string {
   if (totalMinutes <= 0) return '0m';
@@ -40,17 +44,55 @@ export const WatchHistoryTab: React.FC = () => {
   } = usePlaylists();
   const {
     episodes,
+    mediaLogs,
+    manualEntries,
     loading: trackerLoading,
     hydrated: trackerHydrated,
     error: trackerError,
   } = useTracker();
+  const [visibleHistoryCount, setVisibleHistoryCount] = useState(60);
 
   const isTitlesLoading = !playlistsHydrated || playlistsLoading;
   const isEpisodesLoading =
     !playlistsHydrated || !trackerHydrated || playlistsLoading || trackerLoading;
 
-  // Single source of truth: automatically aggregated from watched items across ALL playlists
-  const stats = useMemo(() => computeLifetimeWatchStats(playlists), [playlists]);
+  // Single source of truth: playlist watched titles merged cleanly with manually added movies
+  // (deduplicated strictly by `${media_type}:${tmdb_id}` without modifying any playlist state).
+  const basePlaylistStats = useMemo(() => computeLifetimeWatchStats(playlists), [playlists]);
+  const stats = useMemo(() => {
+    const manualMovies = manualEntries.filter((m) => m.media_type === 'movie');
+    if (manualMovies.length === 0) return basePlaylistStats;
+
+    const watchedTitles: WatchedUniqueTitle[] = [...basePlaylistStats.watchedTitles];
+    const watchedKeys = new Set<string>(basePlaylistStats.watchedKeys);
+    let moviesWatched = basePlaylistStats.moviesWatched;
+
+    for (const m of manualMovies) {
+      const key = `movie:${m.tmdb_id}`;
+      if (watchedKeys.has(key)) continue;
+      watchedKeys.add(key);
+      moviesWatched += 1;
+      watchedTitles.push({
+        key,
+        tmdb_id: m.tmdb_id,
+        media_type: 'movie',
+        title: m.title,
+        poster_path: m.poster_path,
+        release_date: m.release_date,
+        playlistNames: ['Manual Watch'],
+      });
+    }
+
+    const totalUnique = moviesWatched + basePlaylistStats.seriesCompleted;
+    return {
+      moviesWatched,
+      seriesCompleted: basePlaylistStats.seriesCompleted,
+      totalTitlesWatched: totalUnique,
+      totalWatched: totalUnique,
+      watchedTitles,
+      watchedKeys,
+    };
+  }, [basePlaylistStats, manualEntries]);
   const { metadataMap, metadataLoading } = useWatchedMetadata(stats.watchedTitles);
 
   const tasteProfile = useMemo(
@@ -136,10 +178,13 @@ export const WatchHistoryTab: React.FC = () => {
   }, [playlists]);
 
   // Episode tracking & calendar-independent analytics (NEVER excludes items marked "Do Not Add to Calendar")
-  // Strictly scoped to TV series currently present in at least one playlist.
+  // Combines watched episodes from active playlist series AND manually logged episodes.
   const episodeAnalytics = useMemo(() => {
-    const watchedEps = episodes.filter(
+    const playlistEps = episodes.filter(
       (e) => e.watched && playlistSeriesIds.has(e.series_tmdb_id)
+    );
+    const manualEps = manualEntries.filter(
+      (m) => m.media_type === 'tv' && m.season_number !== null && m.episode_number !== null
     );
     const trackedSeriesIds = new Set<number>();
     const seriesMap = new Map<
@@ -148,7 +193,7 @@ export const WatchHistoryTab: React.FC = () => {
     >();
     let totalEpisodeMinutes = 0;
 
-    for (const ep of watchedEps) {
+    for (const ep of playlistEps) {
       trackedSeriesIds.add(ep.series_tmdb_id);
       totalEpisodeMinutes += ep.runtime_minutes || 0;
       const cur = seriesMap.get(ep.series_tmdb_id) || {
@@ -161,18 +206,103 @@ export const WatchHistoryTab: React.FC = () => {
       seriesMap.set(ep.series_tmdb_id, cur);
     }
 
+    for (const m of manualEps) {
+      trackedSeriesIds.add(m.tmdb_id);
+      totalEpisodeMinutes += m.runtime_minutes || 0;
+      const cur = seriesMap.get(m.tmdb_id) || {
+        title: m.title,
+        count: 0,
+        minutes: 0,
+      };
+      cur.count += 1;
+      cur.minutes += m.runtime_minutes || 0;
+      seriesMap.set(m.tmdb_id, cur);
+    }
+
     const mostWatchedSeries =
       Array.from(seriesMap.values()).sort(
         (a, b) => b.count - a.count || b.minutes - a.minutes
       )[0] || null;
 
     return {
-      totalEpisodesWatched: watchedEps.length,
+      totalEpisodesWatched: playlistEps.length + manualEps.length,
       totalEpisodeMinutes,
       trackedSeriesIds,
       mostWatchedSeries,
     };
-  }, [episodes, playlistSeriesIds]);
+  }, [episodes, manualEntries, playlistSeriesIds]);
+
+  // Combined chronological Watch History entries (playlist-generated + manual entries,
+  // ALWAYS including hidden-from-calendar records since Hide From Calendar never affects History).
+  const historyLogItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      source: 'playlist' | 'manual';
+      kind: 'movie' | 'episode';
+      title: string;
+      subtitle: string;
+      date: string;
+      posterPath: string | null;
+      stillPath: string | null;
+      runtimeMinutes: number | null;
+      hiddenFromCalendar: boolean;
+    }> = [];
+
+    for (const log of mediaLogs) {
+      if (log.media_type !== 'movie' || !log.watched_on) continue;
+      if (!basePlaylistStats.watchedKeys.has(`movie:${log.tmdb_id}`)) continue;
+      items.push({
+        id: `pl-mv:${log.id}`,
+        source: 'playlist',
+        kind: 'movie',
+        title: log.title,
+        subtitle: 'Movie',
+        date: log.watched_on.slice(0, 10),
+        posterPath: log.poster_path,
+        stillPath: null,
+        runtimeMinutes: log.runtime_minutes,
+        hiddenFromCalendar: log.exclude_from_calendar,
+      });
+    }
+
+    for (const ep of episodes) {
+      if (!ep.watched || !ep.watched_on || !playlistSeriesIds.has(ep.series_tmdb_id)) continue;
+      const code = formatEpisodeCode(ep.season_number, ep.episode_number);
+      items.push({
+        id: `pl-ep:${ep.id}`,
+        source: 'playlist',
+        kind: 'episode',
+        title: ep.series_title,
+        subtitle: `${code} – ${ep.episode_name || `Episode ${ep.episode_number}`}`,
+        date: ep.watched_on.slice(0, 10),
+        posterPath: ep.series_poster_path,
+        stillPath: ep.still_path,
+        runtimeMinutes: ep.runtime_minutes,
+        hiddenFromCalendar: ep.exclude_from_calendar,
+      });
+    }
+
+    for (const m of manualEntries) {
+      if (!m.watched_on) continue;
+      const isEp = m.media_type === 'tv' && m.season_number !== null && m.episode_number !== null;
+      items.push({
+        id: `manual:${m.id}`,
+        source: 'manual',
+        kind: isEp ? 'episode' : 'movie',
+        title: m.title,
+        subtitle: isEp
+          ? `${formatEpisodeCode(m.season_number!, m.episode_number!)} – ${m.episode_name || `Episode ${m.episode_number}`}`
+          : 'Movie',
+        date: m.watched_on.slice(0, 10),
+        posterPath: m.poster_path,
+        stillPath: isEp ? m.still_path : null,
+        runtimeMinutes: m.runtime_minutes,
+        hiddenFromCalendar: m.exclude_from_calendar,
+      });
+    }
+
+    return items.sort((a, b) => b.date.localeCompare(a.date));
+  }, [mediaLogs, episodes, manualEntries, basePlaylistStats.watchedKeys, playlistSeriesIds]);
 
   // Calculate dynamic Total Watchtime strictly from unique watched titles + tracked episodes (ZERO double-counting!)
   const watchtimeInfo = useMemo(() => {
@@ -436,7 +566,7 @@ export const WatchHistoryTab: React.FC = () => {
       {/* ============================================================
           EMPTY PROMPT IF NO WATCHED TITLES YET
           ============================================================ */}
-      {!isTitlesLoading && !playlistsError && stats.totalTitlesWatched === 0 && (
+      {!isTitlesLoading && !playlistsError && stats.totalTitlesWatched === 0 && episodeAnalytics.totalEpisodesWatched === 0 && (
         <section className="starting-title-stage-bg rounded-[30px] border-2 border-[#ffd13b]/55 p-10 sm:p-14 text-center space-y-4">
           <h3 className="font-display font-black text-2xl sm:text-3xl text-[#f6f2e8] headline-extrude">
             Mark Titles Watched In Your Playlists
@@ -737,6 +867,128 @@ export const WatchHistoryTab: React.FC = () => {
                   </div>
                 )}
               </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ============================================================
+          WATCH HISTORY LOG (Manual & Playlist-Generated Entries Coexisting)
+          ============================================================ */}
+      {historyLogItems.length > 0 && (
+        <section
+          aria-label="Watch History Log"
+          className="min-w-0 w-full max-w-full overflow-hidden insights-cinema-bg rounded-[26px] sm:rounded-[30px] p-4 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#2f4540] pb-3.5 min-w-0">
+            <h3 className="font-display font-black text-lg sm:text-xl text-[#f6f2e8] break-words">
+              Watch History Log ({historyLogItems.length})
+            </h3>
+            <span className="font-mono-num text-[10px] text-[#a9bbb3] shrink-0">
+              Includes Manual &amp; Hidden Calendar Entries
+            </span>
+          </div>
+
+          <div className="space-y-2.5 max-h-[460px] overflow-y-auto clean-scroll pr-1">
+            {historyLogItems.slice(0, visibleHistoryCount).map((entry) => {
+              const isEp = entry.kind === 'episode';
+              const thumb = isEp ? getStillUrl(entry.stillPath, 'w300') : null;
+              return (
+                <div
+                  key={entry.id}
+                  className="min-w-0 rounded-2xl border-2 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  style={{
+                    backgroundColor: 'rgba(13, 21, 20, 0.94)',
+                    borderColor: isEp
+                      ? 'rgba(32, 230, 210, 0.4)'
+                      : 'rgba(200, 255, 46, 0.4)',
+                    boxShadow: '0 4px 0 0 #070a09',
+                  }}
+                >
+                  <div className="flex items-center gap-3.5 flex-1 min-w-0">
+                    {isEp && thumb ? (
+                      <div className="shrink-0 w-20 sm:w-24 aspect-video rounded-xl overflow-hidden border-2 border-[#0c0f0e]">
+                        <img
+                          src={thumb}
+                          alt={`${entry.title} – ${entry.subtitle}`}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <div className="shrink-0 w-12 aspect-[2/3] rounded-xl overflow-hidden border-2 border-[#0c0f0e]">
+                        <PosterArtwork
+                          posterPath={entry.posterPath}
+                          title={entry.title}
+                          mediaType={isEp ? 'tv' : 'movie'}
+                          size="w185"
+                          className="w-full h-full"
+                        />
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[10px]">
+                        <span
+                          className="ink-sharp font-bold px-2 py-0.5 rounded-md border border-[#0c0f0e] inline-flex items-center gap-1"
+                          style={{
+                            backgroundColor: isEp
+                              ? 'var(--accent-aqua)'
+                              : 'var(--accent-lime)',
+                            color: '#0c0f0e',
+                          }}
+                        >
+                          {isEp ? (
+                            <Tv size={10} strokeWidth={2.8} />
+                          ) : (
+                            <Film size={10} strokeWidth={2.8} />
+                          )}
+                          {isEp ? 'Episode' : 'Movie'}
+                        </span>
+                        {entry.source === 'manual' && (
+                          <span className="font-bold px-2 py-0.5 rounded-md border border-[#ffd13b]/45 bg-[#1b1709] text-[#ffd13b]">
+                            Manual
+                          </span>
+                        )}
+                        {entry.hiddenFromCalendar && (
+                          <span className="font-bold px-2 py-0.5 rounded-md border border-[#ff5a26]/45 bg-[#22120e] text-[#ff9a73]">
+                            Hidden From Cal
+                          </span>
+                        )}
+                        {entry.runtimeMinutes ? (
+                          <span className="inline-flex items-center gap-1 text-[#ffd13b] font-bold">
+                            <Clock size={10} />
+                            {entry.runtimeMinutes} Min
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="font-display font-bold text-xs sm:text-sm text-[#f6f2e8] line-clamp-1">
+                        {entry.title}
+                      </p>
+                      <p className="text-[11px] text-[#cdd8d1] line-clamp-1">
+                        {entry.subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  <span className="shrink-0 font-mono-num text-[11px] font-bold text-[#ffd13b] self-end sm:self-center">
+                    {formatCalendarDate(entry.date)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {historyLogItems.length > visibleHistoryCount && (
+            <div className="pt-1 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleHistoryCount((prev) => prev + 60)}
+                className="btn-3d btn-3d-surface h-9 px-4 text-xs"
+              >
+                Show More ({historyLogItems.length - visibleHistoryCount} Remaining)
+              </button>
             </div>
           )}
         </section>
