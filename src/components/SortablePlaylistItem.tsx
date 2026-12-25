@@ -365,8 +365,8 @@ export const SortablePlaylistItem: React.FC<SortablePlaylistItemProps> = ({
           <button
             type="button"
             onClick={onRemove}
-            aria-label={`Remove ${item.title} From Playlist`}
-            title="Remove From Playlist"
+            aria-label={`Remove ${item.title} From Watchlist`}
+            title="Remove From Watchlist"
             className="btn-3d btn-3d-surface w-8 h-8 !p-0 justify-center hover:!border-[#e63946] hover:!text-[#ff6b7a]"
           >
             <Trash2 size={13} strokeWidth={2.5} />

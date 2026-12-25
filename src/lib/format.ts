@@ -47,7 +47,7 @@ export function padRank(num: number): string {
 
 export function formatPlaylistForCopy(playlist: PlaylistWithItems): string {
   const header = [
-    `WATCH AS Playlist: ${playlist.name}`,
+    `WATCH AS Watchlist: ${playlist.name}`,
     playlist.description ? playlist.description : null,
     `Titles: ${playlist.items.length}`,
     `Updated: ${formatShortDate(playlist.updated_at)}`,

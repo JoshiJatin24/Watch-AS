@@ -55,7 +55,7 @@ export const PlaylistsPage: React.FC = () => {
     accent_key: AccentKey;
     is_ranked: boolean;
   }) => {
-    if (!editingPlaylist) return { error: 'No Playlist Selected.' };
+    if (!editingPlaylist) return { error: 'No Watchlist Selected.' };
     const res = await updatePlaylist(editingPlaylist.id, values);
     return { error: res.error };
   };
@@ -78,7 +78,7 @@ export const PlaylistsPage: React.FC = () => {
     const text = formatPlaylistForCopy(playlist);
     const ok = await copyTextToClipboard(text);
     if (!ok) {
-      console.error('[WATCH AS][Playlists] Could Not Copy Playlist Text');
+      console.error('[WATCH AS][Watchlists] Could Not Copy Watchlist Text');
     }
   };
 
@@ -102,14 +102,14 @@ export const PlaylistsPage: React.FC = () => {
               Curated Vault / Your Sleeves
             </p>
             <h1 className="font-display font-black text-4xl sm:text-5xl lg:text-6xl tracking-[-0.045em] leading-[1.02] text-[#f6f2e8] headline-extrude">
-              Playlists
+              Watchlists
             </h1>
 
             {/* Compact stat strip (Ranked label intentionally removed) */}
             <div className="pt-2 flex flex-wrap items-center gap-3 font-mono-num text-xs">
               <span className="px-3.5 py-1.5 rounded-xl border-2 border-[#465e58] bg-[#0e1514]/90 text-[#f6f2e8]">
                 <strong>{playlists.length}</strong>{' '}
-                {playlists.length === 1 ? 'Playlist' : 'Playlists'}
+                {playlists.length === 1 ? 'Watchlist' : 'Watchlists'}
               </span>
               <span className="px-3.5 py-1.5 rounded-xl border-2 border-[#ff5a26]/55 bg-[#151110]/90 text-[#ff875e]">
                 <strong>{stats.totalMovies}</strong> Movies
@@ -126,7 +126,7 @@ export const PlaylistsPage: React.FC = () => {
             className="btn-3d btn-3d-lime px-6 py-4 text-xs sm:text-sm tracking-[0.04em] shrink-0 self-start lg:self-end"
           >
             <Plus size={18} strokeWidth={3} />
-            Create Playlist
+            Create Watchlist
           </button>
         </div>
       </section>
@@ -139,7 +139,7 @@ export const PlaylistsPage: React.FC = () => {
         >
           <div>
             <p className="font-display font-bold text-base text-[var(--ink-primary)]">
-              Could Not Load Your Playlists
+              Could Not Load Your Watchlists
             </p>
             <p className="mt-1 text-sm text-[var(--ink-secondary)]">{error}</p>
           </div>
@@ -163,7 +163,7 @@ export const PlaylistsPage: React.FC = () => {
       {/* Creative Empty State — REEL 01 completely removed, Inside spotlight artwork */}
       {!loading && !error && playlists.length === 0 && (
         <section
-          aria-label="No Playlists Yet"
+          aria-label="No Watchlists Yet"
           className="window-inside-empty-bg rounded-[32px] border-2 border-[#ff5a26]/55 p-10 sm:p-16 text-center space-y-6"
           style={{
             boxShadow:
@@ -191,7 +191,7 @@ export const PlaylistsPage: React.FC = () => {
               Your Shelf Is Empty
             </h2>
             <p className="text-sm text-[#dbe3de] leading-relaxed">
-              Start Your First Playlist For Top Movies, Comfort Rewatches, Or Weekend TV
+              Start Your First Watchlist For Top Movies, Comfort Rewatches, Or Weekend TV
               Binges. Pick Any Title And Organize It Your Way.
             </p>
           </div>
@@ -203,7 +203,7 @@ export const PlaylistsPage: React.FC = () => {
               className="btn-3d btn-3d-lime px-6 py-3.5 text-xs tracking-wider"
             >
               <Plus size={16} strokeWidth={3} />
-              Create Playlist
+              Create Watchlist
             </button>
             <button
               type="button"
@@ -219,7 +219,7 @@ export const PlaylistsPage: React.FC = () => {
       {/* Playlist Sleeve Grid */}
       {!loading && playlists.length > 0 && (
         <section
-          aria-label="Playlist collection"
+          aria-label="Watchlist collection"
           className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3"
         >
           {playlists.map((playlist, idx) => (
@@ -257,8 +257,8 @@ export const PlaylistsPage: React.FC = () => {
       <ConfirmModal
         open={Boolean(deletingPlaylist)}
         title={`Delete "${deletingPlaylist?.name ?? ''}"?`}
-        description="This permanently removes the playlist and all ranked entries inside it. This cannot be undone."
-        confirmLabel="Delete Playlist"
+        description="This permanently removes the watchlist and all ranked entries inside it. This cannot be undone."
+        confirmLabel="Delete Watchlist"
         tone="danger"
         loading={deletingBusy}
         onConfirm={() => void handleConfirmDelete()}

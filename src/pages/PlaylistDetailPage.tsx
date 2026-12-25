@@ -199,7 +199,7 @@ export const PlaylistDetailPage: React.FC = () => {
     return (
       <div className="mx-auto max-w-5xl px-4 py-16">
         <div className="panel-3d rounded-[28px] py-12">
-          <CinemaLoader label="Opening Playlist Sleeve" />
+          <CinemaLoader label="Opening Watchlist Sleeve" />
         </div>
       </div>
     );
@@ -210,17 +210,17 @@ export const PlaylistDetailPage: React.FC = () => {
       <div className="mx-auto max-w-3xl px-4 py-20 text-center space-y-5">
         <div className="panel-3d rounded-[28px] p-10 space-y-4">
           <h1 className="font-display font-black text-3xl text-[var(--ink-primary)]">
-            Playlist Not Found
+            Watchlist Not Found
           </h1>
           <p className="text-sm text-[var(--ink-secondary)]">
-            This Playlist May Have Been Deleted Or Belongs To A Different Account.
+            This Watchlist May Have Been Deleted Or Belongs To A Different Account.
           </p>
           <Link
             to="/playlists"
             className="btn-3d btn-3d-lime px-5 py-3 text-xs tracking-wider"
           >
             <ArrowLeft size={15} />
-            Back To Playlists
+            Back To Watchlists
           </Link>
         </div>
       </div>
@@ -540,7 +540,7 @@ export const PlaylistDetailPage: React.FC = () => {
           className="inline-flex items-center gap-2 font-mono-num text-xs font-bold tracking-[0.14em] text-[var(--ink-secondary)] hover:text-[var(--accent-lime-text)] transition-colors"
         >
           <ArrowLeft size={15} strokeWidth={2.6} />
-          All Playlists
+          All Watchlists
         </Link>
       </div>
 
@@ -620,7 +620,7 @@ export const PlaylistDetailPage: React.FC = () => {
                 title={
                   playlist.items.length === 0
                     ? 'Add At Least One Title To Pick Randomly'
-                    : 'Pick A Random Title From This Playlist'
+                    : 'Pick A Random Title From This Watchlist'
                 }
               >
                 <Shuffle size={14} strokeWidth={2.7} />
@@ -706,7 +706,7 @@ export const PlaylistDetailPage: React.FC = () => {
 
       {/* Sorting Control Bar — Static (stays at top, does not scroll down over items) */}
       <section
-        aria-label="Playlist Sorting Controls"
+        aria-label="Watchlist Sorting Controls"
         className="window-inside-bar-bg no-print relative rounded-2xl border-2 border-[#ff5a26]/45 p-3 sm:p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5"
         style={{
           boxShadow:
@@ -766,7 +766,7 @@ export const PlaylistDetailPage: React.FC = () => {
 
         <p className="font-mono-num text-[10px] text-[var(--ink-muted)] text-center md:text-right">
           {!isRankedPlaylist
-            ? 'Unranked Playlist'
+            ? 'Unranked Watchlist'
             : isRankMode
               ? 'Drag Handles Or Use Arrows To Rank'
               : 'Switch To Rank To Reorder Manually'}
@@ -792,7 +792,7 @@ export const PlaylistDetailPage: React.FC = () => {
             </h2>
             <p className="text-sm text-[var(--ink-secondary)]">
               Search TMDB To Pull Real Movie And TV Series Posters, Release Years, And Metadata
-              Right Into This Playlist.
+              Right Into This Watchlist.
             </p>
           </div>
           <button
@@ -1033,8 +1033,8 @@ export const PlaylistDetailPage: React.FC = () => {
       <ConfirmModal
         open={deleteOpen}
         title={`Delete "${playlist.name}"?`}
-        description="This Permanently Removes This Playlist And All Titles Inside It."
-        confirmLabel="Delete Playlist"
+        description="This Permanently Removes This Watchlist And All Titles Inside It."
+        confirmLabel="Delete Watchlist"
         tone="danger"
         loading={deletingPlaylist}
         onConfirm={() => void handleConfirmDeletePlaylist()}
@@ -1047,11 +1047,11 @@ export const PlaylistDetailPage: React.FC = () => {
         description={
           itemToRemove?.media_type === 'tv'
             ? isRankedPlaylist
-              ? 'This Removes The Series From This Playlist, Shifts The Remaining Ranks, And Marks All Its Episodes And Seasons Unwatched.'
-              : 'This Removes The Series From This Playlist And Marks All Its Episodes And Seasons Unwatched.'
+              ? 'This Removes The Series From This Watchlist, Shifts The Remaining Ranks, And Marks All Its Episodes And Seasons Unwatched.'
+              : 'This Removes The Series From This Watchlist And Marks All Its Episodes And Seasons Unwatched.'
             : isRankedPlaylist
-              ? 'This Removes The Title From This Playlist And Shifts The Remaining Ranks.'
-              : 'This Removes The Title From This Playlist.'
+              ? 'This Removes The Title From This Watchlist And Shifts The Remaining Ranks.'
+              : 'This Removes The Title From This Watchlist.'
         }
         confirmLabel="Remove Title"
         tone="danger"

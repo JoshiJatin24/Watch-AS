@@ -77,11 +77,11 @@ export const PlaylistFormModal: React.FC<PlaylistFormModalProps> = ({
 
     const trimmedName = name.trim();
     if (trimmedName.length < 1) {
-      setError('Playlist Name Is Required.');
+      setError('Watchlist Name Is Required.');
       return;
     }
     if (trimmedName.length > 80) {
-      setError('Playlist Name Must Be 80 Characters Or Fewer.');
+      setError('Watchlist Name Must Be 80 Characters Or Fewer.');
       return;
     }
 
@@ -101,7 +101,7 @@ export const PlaylistFormModal: React.FC<PlaylistFormModalProps> = ({
       }
 
       // Close automatically on successful creation/update (parent toast confirms)
-      setSuccess(mode === 'create' ? 'Playlist Created Successfully.' : 'Changes Saved Successfully.');
+      setSuccess(mode === 'create' ? 'Watchlist Created Successfully.' : 'Changes Saved Successfully.');
       onClose();
     } finally {
       inFlightRef.current = false;
@@ -150,7 +150,7 @@ export const PlaylistFormModal: React.FC<PlaylistFormModalProps> = ({
               type="button"
               onClick={onClose}
               disabled={saving}
-              aria-label="Close Playlist Modal"
+              aria-label="Close Watchlist Modal"
               className="absolute top-5 right-5 btn-3d btn-3d-surface w-9 h-9 !p-0"
             >
               <X size={17} />
@@ -167,7 +167,7 @@ export const PlaylistFormModal: React.FC<PlaylistFormModalProps> = ({
                 id="playlist-form-title"
                 className="mt-0.5 font-display font-black text-2xl tracking-[-0.03em] text-[#f6f2e8]"
               >
-                {mode === 'create' ? 'Create Playlist' : 'Update Playlist'}
+                {mode === 'create' ? 'Create Watchlist' : 'Update Watchlist'}
               </h2>
             </div>
 
@@ -197,7 +197,7 @@ export const PlaylistFormModal: React.FC<PlaylistFormModalProps> = ({
                     htmlFor="playlist-name-input"
                     className="font-mono-num text-[11px] font-bold tracking-[0.12em] text-[#d6e0da]"
                   >
-                    Playlist Name
+                    Watchlist Name
                   </label>
                   <span className="font-mono-num text-[10px] text-[#9eb0a9]">
                     {name.length}/80
@@ -241,7 +241,7 @@ export const PlaylistFormModal: React.FC<PlaylistFormModalProps> = ({
 
               <div>
                 <span className="block font-mono-num text-[11px] font-bold tracking-[0.12em] text-[#d6e0da] mb-1.5">
-                  Playlist Type
+                  Watchlist Type
                 </span>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
@@ -321,7 +321,7 @@ export const PlaylistFormModal: React.FC<PlaylistFormModalProps> = ({
                   {saving
                     ? 'Saving...'
                     : mode === 'create'
-                      ? 'Create Playlist'
+                      ? 'Create Watchlist'
                       : 'Save Changes'}
                 </button>
               </div>

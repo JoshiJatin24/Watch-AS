@@ -46,7 +46,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({ media, onClose }) 
     if (!media) return;
     const clean = newName.trim();
     if (!clean) {
-      setError('Enter A Name For Your New Playlist.');
+      setError('Enter A Name For Your New Watchlist.');
       return;
     }
     setCreating(true);
@@ -54,7 +54,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({ media, onClose }) 
     const created = await createPlaylist(clean, '');
     if (created.error || !created.data) {
       setCreating(false);
-      setError(created.error || 'Could Not Create Playlist.');
+      setError(created.error || 'Could Not Create Watchlist.');
       return;
     }
     const added = await addItemToPlaylist(created.data.id, media);
@@ -114,7 +114,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({ media, onClose }) 
                 </div>
                 <div className="min-w-0">
                   <p className="font-mono-num text-[11px] font-bold tracking-[0.16em] text-[#c8ff2e]">
-                    Add To Playlist
+                    Add To Watchlist
                   </p>
                   <h2
                     id="quick-add-title"
@@ -132,7 +132,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({ media, onClose }) 
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close Add To Playlist Modal"
+                aria-label="Close Add To Watchlist Modal"
                 className="shrink-0 w-9 h-9 rounded-xl btn-3d btn-3d-surface !p-0"
               >
                 <X size={17} strokeWidth={2.6} />
@@ -153,7 +153,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({ media, onClose }) 
               {playlists.length === 0 ? (
                 <div className="rounded-2xl border-2 border-dashed border-[var(--border-strong)] p-5 text-center">
                   <p className="text-sm font-medium text-[var(--ink-secondary)]">
-                    No Playlists Yet. Create Your First One Below To Drop This Title In.
+                    No Watchlists Yet. Create Your First One Below To Drop This Title In.
                   </p>
                 </div>
               ) : (
@@ -224,7 +224,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({ media, onClose }) 
                 htmlFor="quick-playlist-name"
                 className="block font-mono-num text-[11px] font-bold tracking-[0.14em] text-[#b9c8c2] mb-2"
               >
-                Or Create A New Playlist &amp; Add
+                Or Create A New Watchlist &amp; Add
               </label>
               <div className="flex gap-2.5">
                 <input

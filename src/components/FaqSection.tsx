@@ -13,19 +13,19 @@ const FAQ_ITEMS: FaqItem[] = [
     id: 'what-is',
     question: 'What Is WATCH AS Built For?',
     answer:
-      'WATCH AS Is Focused Strictly On Movie And TV-Series Playlists. It Is Not A Review Site Or Social Feed. You Can Discover Top Movies And Series, Build Private Playlists, And Rank Titles In Any Order You Like.',
+      'WATCH AS Is Focused Strictly On Movie And TV-Series Watchlists. It Is Not A Review Site Or Social Feed. You Can Discover Top Movies And Series, Build Private Watchlists, And Rank Titles In Any Order You Like.',
   },
   {
     id: 'ranking',
     question: 'How Does Drag-And-Drop Ranking Work?',
     answer:
-      'Open Any Playlist And Switch The Sort Control To Rank. Drag Entries By Their Grip Handle (Or Use The Accessible Up And Down Buttons On Touch Or Keyboard) To Rearrange Them. Your Exact Order Is Saved Immediately To Supabase.',
+      'Open Any Watchlist And Switch The Sort Control To Rank. Drag Entries By Their Grip Handle (Or Use The Accessible Up And Down Buttons On Touch Or Keyboard) To Rearrange Them. Your Exact Order Is Saved Immediately To Supabase.',
   },
   {
     id: 'duplicates',
-    question: 'Can The Same Movie Or Series Live In Multiple Playlists?',
+    question: 'Can The Same Movie Or Series Live In Multiple Watchlists?',
     answer:
-      'Yes. You Can Add The Same Movie Or Series To As Many Different Playlists As You Want. WATCH AS Only Blocks Duplicate Copies Inside The Exact Same Playlist.',
+      'Yes. You Can Add The Same Movie Or Series To As Many Different Watchlists As You Want. WATCH AS Only Blocks Duplicate Copies Inside The Exact Same Watchlist.',
   },
   {
     id: 'data-source',
@@ -35,15 +35,15 @@ const FAQ_ITEMS: FaqItem[] = [
   },
   {
     id: 'print-copy',
-    question: 'Can I Share Or Print My Ranked Playlists?',
+    question: 'Can I Share Or Print My Ranked Watchlists?',
     answer:
-      'Inside Every Playlist View You Can Copy The Full Ranked List As Clean Formatted Text With One Click, Or Press Your Browser Print Command To Generate A Crisp Printer-Friendly Sheet Without Navigation Chrome.',
+      'Inside Every Watchlist View You Can Copy The Full Ranked List As Clean Formatted Text With One Click, Or Press Your Browser Print Command To Generate A Crisp Printer-Friendly Sheet Without Navigation Chrome.',
   },
   {
     id: 'privacy',
-    question: 'How Are My Playlists And Preferences Protected?',
+    question: 'How Are My Watchlists And Preferences Protected?',
     answer:
-      'Playlists Are Stored In Supabase Postgres With Strict Row Level Security Policies So Only Your Authenticated Account Can Read Or Modify Them. Cookie Consent Controls Whether Optional UTM Campaign Attribution Is Stored.',
+      'Watchlists Are Stored In Supabase Postgres With Strict Row Level Security Policies So Only Your Authenticated Account Can Read Or Modify Them. Cookie Consent Controls Whether Optional UTM Campaign Attribution Is Stored.',
   },
 ];
 

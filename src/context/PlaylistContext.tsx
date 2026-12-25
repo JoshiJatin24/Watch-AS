@@ -48,7 +48,7 @@ function formatSupabaseError(err: unknown, fallback: string): string {
     return `Database Column Missing (${code}): ${msg} Run supabase/migrations/003_ranked_and_watched.sql In Your Supabase SQL Editor.`;
   }
   if (code === '23505') {
-    return 'This Title Is Already In That Playlist.';
+    return 'This Title Is Already In That Watchlist.';
   }
   if (msg) {
     return code ? `${msg} (${code})` : msg;
@@ -230,7 +230,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setError(
         formatSupabaseError(
           err,
-          'Could Not Load Playlists From Supabase. Check Your Migration And RLS Policies.'
+          'Could Not Load Watchlists From Supabase. Check Your Migration And RLS Policies.'
         )
       );
     } finally {
@@ -260,16 +260,16 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       const activeUser = sessionData.session?.user ?? user;
       if (!activeUser) {
-        return { error: 'You Must Be Signed In To Create A Playlist.' };
+        return { error: 'You Must Be Signed In To Create A Watchlist.' };
       }
 
       const cleanName = name.trim();
       const cleanDesc = description.trim();
       if (!cleanName) {
-        return { error: 'Please Enter A Playlist Name.' };
+        return { error: 'Please Enter A Watchlist Name.' };
       }
       if (cleanName.length > 80) {
-        return { error: 'Playlist Name Must Be 80 Characters Or Fewer.' };
+        return { error: 'Watchlist Name Must Be 80 Characters Or Fewer.' };
       }
       if (cleanDesc.length > 400) {
         return { error: 'Description Must Be 400 Characters Or Fewer.' };
@@ -328,7 +328,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } catch (err) {
         console.error('[WATCH AS][Playlists] Create Failed:', err);
         return {
-          error: formatSupabaseError(err, 'Unable To Create Playlist. Please Try Again.'),
+          error: formatSupabaseError(err, 'Unable To Create Watchlist. Please Try Again.'),
         };
       }
     },
@@ -341,12 +341,12 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       updates: { name: string; description: string; accent_key?: AccentKey; is_ranked?: boolean }
     ): Promise<ActionResult> => {
       if (!supabase || !user) {
-        return { error: 'You Must Be Signed In To Update A Playlist.' };
+        return { error: 'You Must Be Signed In To Update A Watchlist.' };
       }
 
       const cleanName = updates.name.trim();
       if (!cleanName) {
-        return { error: 'Playlist Name Cannot Be Empty.' };
+        return { error: 'Watchlist Name Cannot Be Empty.' };
       }
 
       try {
@@ -416,7 +416,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } catch (err) {
         console.error('[WATCH AS][Playlists] Update Failed:', err);
         return {
-          error: formatSupabaseError(err, 'Unable To Update Playlist.'),
+          error: formatSupabaseError(err, 'Unable To Update Watchlist.'),
         };
       }
     },
@@ -426,7 +426,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const deletePlaylist = useCallback(
     async (id: string): Promise<ActionResult> => {
       if (!supabase || !user) {
-        return { error: 'You Must Be Signed In To Delete A Playlist.' };
+        return { error: 'You Must Be Signed In To Delete A Watchlist.' };
       }
 
       try {
@@ -444,7 +444,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } catch (err) {
         console.error('[WATCH AS][Playlists] Delete Failed:', err);
         return {
-          error: formatSupabaseError(err, 'Unable To Delete Playlist.'),
+          error: formatSupabaseError(err, 'Unable To Delete Watchlist.'),
         };
       }
     },
@@ -473,7 +473,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const target = playlists.find((p) => p.id === playlistId);
       if (!target) {
-        return { error: 'Playlist Not Found.' };
+        return { error: 'Watchlist Not Found.' };
       }
 
       const exists = target.items.some(
@@ -560,7 +560,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } catch (err) {
         console.error('[WATCH AS][Playlists] Add Item Failed:', err);
         return {
-          error: formatSupabaseError(err, 'Unable To Add Title To Playlist.'),
+          error: formatSupabaseError(err, 'Unable To Add Title To Watchlist.'),
         };
       }
     },
@@ -574,7 +574,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       const target = playlists.find((p) => p.id === playlistId);
-      if (!target) return { error: 'Playlist Not Found.' };
+      if (!target) return { error: 'Watchlist Not Found.' };
 
       const remaining = target.items
         .filter((item) => item.id !== itemId)
@@ -764,7 +764,7 @@ export const PlaylistProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const previousPlaylists = playlists;
       const target = playlists.find((p) => p.id === playlistId);
-      if (!target) return { error: 'Playlist Not Found.' };
+      if (!target) return { error: 'Watchlist Not Found.' };
 
       const itemMap = new Map(target.items.map((item) => [item.id, item]));
       const nextItems: PlaylistItem[] = [];

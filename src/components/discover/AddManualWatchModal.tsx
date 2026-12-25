@@ -50,7 +50,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
   onAdded,
   onClose,
 }) => {
-  const { playlists } = usePlaylists();
+  const { playlists, setMediaWatchedGlobal } = usePlaylists();
   const {
     episodes,
     mediaLogs,
@@ -58,6 +58,8 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     manualMissingTable,
     addManualWatchEntry,
     addManualWatchEntries,
+    upsertMediaLog,
+    bulkMarkSeasonWatched,
   } = useTracker();
 
   const [mediaType, setMediaType] = useState<MediaType>('movie');
@@ -254,19 +256,42 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     return seasonDetailsMap[selectedSeasonNum]?.episodes || [];
   }, [seasonDetailsMap, selectedSeasonNum]);
 
-  // Precompute active playlist watched keys so we prevent accidental same-date
-  // duplicates against existing playlist-generated Calendar/History entries.
-  const { playlistWatchedMovies, playlistSeriesIds } = useMemo(() => {
+  // Precompute active Watchlist membership and watched keys so Add Watched Titles
+  // syncs directly with Watchlists (no duplicates) and detects full-series completion.
+  const {
+    playlistWatchedMovies,
+    playlistSeriesIds,
+    allWatchlistMovieItems,
+  } = useMemo(() => {
     const movies = new Set<number>();
     const series = new Set<number>();
+    const movieItemsMap = new Map<number, Array<{ watched: boolean }>>();
     for (const pl of playlists) {
       for (const item of pl.items) {
-        if (item.media_type === 'movie' && item.watched) movies.add(item.tmdb_id);
-        if (item.media_type === 'tv') series.add(item.tmdb_id);
+        if (item.media_type === 'movie') {
+          const list = movieItemsMap.get(item.tmdb_id) || [];
+          list.push({ watched: item.watched });
+          movieItemsMap.set(item.tmdb_id, list);
+          if (item.watched) movies.add(item.tmdb_id);
+        }
+        if (item.media_type === 'tv') {
+          series.add(item.tmdb_id);
+        }
       }
     }
-    return { playlistWatchedMovies: movies, playlistSeriesIds: series };
+    return {
+      playlistWatchedMovies: movies,
+      playlistSeriesIds: series,
+      allWatchlistMovieItems: movieItemsMap,
+    };
   }, [playlists]);
+
+  const selectedInWatchlist = useMemo(() => {
+    if (!selectedTitle) return false;
+    return selectedTitle.media_type === 'movie'
+      ? allWatchlistMovieItems.has(selectedTitle.id)
+      : playlistSeriesIds.has(selectedTitle.id);
+  }, [selectedTitle, allWatchlistMovieItems, playlistSeriesIds]);
 
   // Track which episodes in the active season are already logged on the chosen date
   const alreadyLoggedEpNums = useMemo(() => {
@@ -398,6 +423,70 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       }
 
       setSaving(true);
+      const matchingWatchlistItems = allWatchlistMovieItems.get(selectedTitle.id) || [];
+
+      if (matchingWatchlistItems.length > 0) {
+        // Movie exists in one or more Watchlists:
+        // Sync directly with movie_watch_logs + mark Watched across ALL Watchlists (zero duplicates).
+        const existingLog = mediaLogs.find(
+          (l) => l.media_type === 'movie' && l.tmdb_id === selectedTitle.id
+        );
+        const allWatchedInWatchlists = matchingWatchlistItems.every((i) => i.watched);
+
+        if (!allWatchedInWatchlists || !existingLog?.watched_on) {
+          const logRes = await upsertMediaLog({
+            tmdb_id: selectedTitle.id,
+            media_type: 'movie',
+            title: selectedTitle.title,
+            poster_path: selectedTitle.poster_path,
+            release_date: selectedTitle.release_date,
+            watched_on:
+              existingLog?.watched_on && allWatchedInWatchlists
+                ? existingLog.watched_on
+                : watchedDate,
+            exclude_from_calendar: false,
+          });
+          if (logRes.error) {
+            setSaving(false);
+            setSubmitError(toTitleCase(logRes.error));
+            return;
+          }
+
+          if (!allWatchedInWatchlists) {
+            const wlRes = await setMediaWatchedGlobal(selectedTitle.id, 'movie', true);
+            if (wlRes.error) {
+              setSaving(false);
+              setSubmitError(toTitleCase(wlRes.error));
+              return;
+            }
+          }
+          setSaving(false);
+          onAdded?.(watchedDate);
+          onClose();
+          return;
+        }
+
+        // Already watched in all Watchlists on a different date: preserve original date,
+        // and record this rewatch date in manual_watch_entries.
+        const rewatchRes = await addManualWatchEntry({
+          media_type: 'movie',
+          tmdb_id: selectedTitle.id,
+          title: selectedTitle.title,
+          poster_path: selectedTitle.poster_path,
+          release_date: selectedTitle.release_date,
+          watched_on: watchedDate,
+        });
+        setSaving(false);
+        if (rewatchRes.error) {
+          setSubmitError(toTitleCase(rewatchRes.error));
+          return;
+        }
+        onAdded?.(watchedDate);
+        onClose();
+        return;
+      }
+
+      // Movie is NOT in any Watchlist: keep existing manual-only behavior.
       const res = await addManualWatchEntry({
         media_type: 'movie',
         tmdb_id: selectedTitle.id,
@@ -417,12 +506,159 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       return;
     }
 
-    // TV Series — Multi-Episode Batch Save
+    // TV Series — Multi-Episode Batch Save + Watchlist Episode Sync & Completion Detection
     if (selectedSeasonNum === null || selectedEpisodesList.length === 0) {
       setSubmitError('Please Select At Least One Episode To Add.');
       return;
     }
 
+    setSaving(true);
+    const inWatchlist = playlistSeriesIds.has(selectedTitle.id);
+
+    if (inWatchlist) {
+      // Partition episodes: unwatched/undated sync straight into episode_progress (zero duplicates);
+      // already-watched episodes on a different date preserve original dates and log rewatches manually.
+      const epLookup = new Map<string, (typeof episodes)[number]>();
+      for (const ep of episodes) {
+        if (ep.series_tmdb_id === selectedTitle.id) {
+          epLookup.set(`${ep.season_number}:${ep.episode_number}`, ep);
+        }
+      }
+
+      const toMarkInTracker: TmdbEpisodeDetail[] = [];
+      const rewatchEntries: ManualWatchEntryInput[] = [];
+
+      for (const ep of selectedEpisodesList) {
+        const existingEp = epLookup.get(`${selectedSeasonNum}:${ep.episode_number}`);
+        if (existingEp && existingEp.watched && existingEp.watched_on) {
+          rewatchEntries.push({
+            media_type: 'tv',
+            tmdb_id: selectedTitle.id,
+            title: selectedTitle.title,
+            poster_path: selectedTitle.poster_path,
+            release_date: selectedTitle.release_date,
+            season_number: selectedSeasonNum,
+            episode_number: ep.episode_number,
+            episode_tmdb_id: ep.id,
+            episode_name: ep.name,
+            still_path: ep.still_path,
+            runtime_minutes: ep.runtime,
+            watched_on: watchedDate,
+          });
+        } else {
+          toMarkInTracker.push(ep);
+        }
+      }
+
+      if (toMarkInTracker.length > 0) {
+        const trackerRes = await bulkMarkSeasonWatched(
+          toMarkInTracker.map((ep) => ({
+            series_tmdb_id: selectedTitle.id,
+            series_title: selectedTitle.title,
+            series_poster_path: selectedTitle.poster_path,
+            season_number: selectedSeasonNum,
+            episode_number: ep.episode_number,
+            episode_tmdb_id: ep.id,
+            episode_name: ep.name,
+            still_path: ep.still_path,
+            runtime_minutes: ep.runtime,
+            watched: true,
+            watched_on: watchedDate,
+            exclude_from_calendar: false,
+          }))
+        );
+        if (trackerRes.error) {
+          setSaving(false);
+          setSubmitError(toTitleCase(trackerRes.error));
+          return;
+        }
+      }
+
+      if (rewatchEntries.length > 0) {
+        const rewatchRes = await addManualWatchEntries(rewatchEntries);
+        if (rewatchRes.error) {
+          setSaving(false);
+          setSubmitError(toTitleCase(rewatchRes.error));
+          return;
+        }
+      }
+
+      // Automatic Full-Series Completion Detection:
+      // Mark the series Watched in ALL Watchlists ONLY when EVERY available episode
+      // across EVERY regular season (season_number > 0) is verified watched.
+      const regularSeasons = seasons.filter(
+        (s) => s.season_number > 0 && s.episode_count > 0
+      );
+      if (regularSeasons.length > 0) {
+        const watchedSet = new Set<string>();
+        for (const ep of episodes) {
+          if (ep.series_tmdb_id === selectedTitle.id && ep.watched) {
+            watchedSet.add(`${ep.season_number}:${ep.episode_number}`);
+          }
+        }
+        for (const ep of toMarkInTracker) {
+          watchedSet.add(`${selectedSeasonNum}:${ep.episode_number}`);
+        }
+
+        const totalRegularCount = regularSeasons.reduce(
+          (sum, s) => sum + s.episode_count,
+          0
+        );
+        let watchedRegularCount = 0;
+        for (const key of watchedSet) {
+          const sNum = Number(key.split(':')[0]);
+          if (sNum > 0) watchedRegularCount += 1;
+        }
+
+        if (watchedRegularCount >= totalRegularCount) {
+          let allVerifiedComplete = true;
+          let hasAtLeastOneEpisode = false;
+
+          for (const s of regularSeasons) {
+            let details = seasonDetailsMap[s.season_number];
+            if (!details) {
+              try {
+                details = await fetchTvSeasonDetails(selectedTitle.id, s.season_number);
+              } catch {
+                allVerifiedComplete = false;
+                break;
+              }
+            }
+            if (details.episodes.length === 0) continue;
+            hasAtLeastOneEpisode = true;
+            const seasonAllWatched = details.episodes.every((ep) =>
+              watchedSet.has(`${s.season_number}:${ep.episode_number}`)
+            );
+            if (!seasonAllWatched) {
+              allVerifiedComplete = false;
+              break;
+            }
+          }
+
+          if (hasAtLeastOneEpisode && allVerifiedComplete) {
+            const alreadyAllMarked = playlists.every((pl) =>
+              pl.items.every(
+                (i) =>
+                  !(i.media_type === 'tv' && i.tmdb_id === selectedTitle.id) || i.watched
+              )
+            );
+            if (!alreadyAllMarked) {
+              const wlRes = await setMediaWatchedGlobal(selectedTitle.id, 'tv', true);
+              if (wlRes.error) {
+                console.error('[WATCH AS][Watchlists] Series Completion Sync Warning:', wlRes.error);
+              }
+            }
+          }
+        }
+      }
+
+      setSaving(false);
+      onAdded?.(watchedDate);
+      onClose();
+      return;
+    }
+
+    // Series is NOT in any Watchlist: keep existing manual-only behavior.
     const inputs: ManualWatchEntryInput[] = selectedEpisodesList.map((ep) => ({
       media_type: 'tv',
       tmdb_id: selectedTitle.id,
@@ -438,7 +674,6 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       watched_on: watchedDate,
     }));
 
-    setSaving(true);
     const res = await addManualWatchEntries(inputs);
     setSaving(false);
 
@@ -699,8 +934,8 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                       </p>
                       <p className="text-xs text-[#9cb2aa] max-w-md mx-auto leading-relaxed">
                         {mediaType === 'movie'
-                          ? 'Search By Title, Pick Your Exact Watch Date, And Save Directly To Your Calendar Without Modifying Any Playlist.'
-                          : 'Select A Series, Pick A Season, Check One Or Many Episodes, Choose Your Watch Date, And Save Together In One Action.'}
+                          ? 'Search By Title, Pick Your Exact Watch Date, And Sync Directly With Your Calendar And Watchlists.'
+                          : 'Select A Series, Pick A Season, Check One Or Many Episodes, Choose Your Watch Date, And Sync With Your Watchlists.'}
                       </p>
                     </div>
                   )}
@@ -827,6 +1062,12 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                           <p className="font-mono-num text-[11px] text-[#9cb2aa]">
                             Released {formatReleaseYear(selectedTitle.release_date)}
                           </p>
+                          {selectedInWatchlist && (
+                            <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-bold px-2 py-0.5 rounded-md border border-[#ffd13b]/45 bg-[#1b1709] text-[#ffd13b]">
+                              <Check size={10} strokeWidth={3} />
+                              Syncs With Watchlist
+                            </span>
+                          )}
                         </div>
                       </div>
                       <button

@@ -198,8 +198,8 @@ export const PlaylistCollageCard: React.FC<PlaylistCollageCardProps> = ({
             <button
               type="button"
               onClick={() => onCopy(playlist)}
-              aria-label={`Copy ${playlist.name} playlist text`}
-              title="Copy playlist"
+              aria-label={`Copy ${playlist.name} watchlist text`}
+              title="Copy watchlist"
               className="btn-3d btn-3d-surface w-8 h-8 !p-0"
             >
               <Copy size={14} strokeWidth={2.4} />
@@ -208,7 +208,7 @@ export const PlaylistCollageCard: React.FC<PlaylistCollageCardProps> = ({
               type="button"
               onClick={() => onEdit(playlist)}
               aria-label={`Edit ${playlist.name}`}
-              title="Edit playlist"
+              title="Edit watchlist"
               className="btn-3d btn-3d-surface w-8 h-8 !p-0"
             >
               <Edit3 size={14} strokeWidth={2.4} />
@@ -217,7 +217,7 @@ export const PlaylistCollageCard: React.FC<PlaylistCollageCardProps> = ({
               type="button"
               onClick={() => onDelete(playlist)}
               aria-label={`Delete ${playlist.name}`}
-              title="Delete playlist"
+              title="Delete watchlist"
               className="btn-3d btn-3d-surface w-8 h-8 !p-0 hover:!border-[#e63946] hover:!text-[#ff6b7a]"
             >
               <Trash2 size={14} strokeWidth={2.4} />

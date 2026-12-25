@@ -323,7 +323,7 @@ export const WatchHistoryTab: React.FC = () => {
             : playlistsError
               ? '—'
               : stats.moviesWatched,
-      subtitle: isTitlesLoading && stats.moviesWatched === 0 ? 'Loading Playlists' : 'Unique Films Completed',
+      subtitle: isTitlesLoading && stats.moviesWatched === 0 ? 'Loading Watchlists' : 'Unique Films Completed',
       icon: Film,
       accent: '#c8ff2e',
       rim: '#80b300',
@@ -348,7 +348,7 @@ export const WatchHistoryTab: React.FC = () => {
             : playlistsError
               ? '—'
               : stats.seriesCompleted,
-      subtitle: isTitlesLoading && stats.seriesCompleted === 0 ? 'Loading Playlists' : 'Unique Series Completed',
+      subtitle: isTitlesLoading && stats.seriesCompleted === 0 ? 'Loading Watchlists' : 'Unique Series Completed',
       icon: Clapperboard,
       accent: '#ffd13b',
       rim: '#b98900',
@@ -492,10 +492,10 @@ export const WatchHistoryTab: React.FC = () => {
       {!isTitlesLoading && !playlistsError && stats.totalTitlesWatched === 0 && episodeAnalytics.totalEpisodesWatched === 0 && (
         <section className="starting-title-stage-bg rounded-[30px] border-2 border-[#ffd13b]/55 p-10 sm:p-14 text-center space-y-4">
           <h3 className="font-display font-black text-2xl sm:text-3xl text-[#f6f2e8] headline-extrude">
-            Mark Titles Watched In Your Playlists
+            Mark Titles Watched In Your Watchlists
           </h3>
           <p className="text-sm text-[#e0e8e3] max-w-lg mx-auto leading-relaxed">
-            Your Playlists Automatically Power All Statistics And Personalize Your Movie
+            Your Watchlists Automatically Power All Statistics And Personalize Your Movie
             &amp; Series Suggestor — No Duplicate Logging Required.
           </p>
           <div className="pt-2">
@@ -503,7 +503,7 @@ export const WatchHistoryTab: React.FC = () => {
               to="/playlists"
               className="btn-3d btn-3d-lime px-6 py-3 text-xs tracking-wider"
             >
-              Open Playlists
+              Open Watchlists
             </Link>
           </div>
         </section>
@@ -621,7 +621,7 @@ export const WatchHistoryTab: React.FC = () => {
                   Top Watched Genres
                 </h3>
                 <span className="font-mono-num text-[10px] text-[#a9bbb3] shrink-0">
-                  Unique titles across all playlists
+                  Unique titles across all watchlists
                 </span>
               </div>
 

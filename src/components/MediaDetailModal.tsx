@@ -375,7 +375,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                       className="btn-3d btn-3d-lime w-full sm:w-auto sm:ml-auto justify-center h-10 px-5 text-[11px] tracking-wider whitespace-nowrap"
                     >
                       <Plus size={14} strokeWidth={2.8} />
-                      Add To Playlist
+                      Add To Watchlist
                     </button>
                   </div>
                 </motion.div>

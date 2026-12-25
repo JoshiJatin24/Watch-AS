@@ -208,7 +208,7 @@ export const ContactWidget: React.FC = () => {
                     maxLength={2000}
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
-                    placeholder="Bug Report, Playlist Feature Idea, Or Hello..."
+                    placeholder="Bug Report, Watchlist Feature Idea, Or Hello..."
                     className="input-3d !py-2.5 !text-sm resize-none"
                   />
                 </div>

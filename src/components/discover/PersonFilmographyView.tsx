@@ -413,7 +413,7 @@ export const PersonFilmographyView: React.FC<PersonFilmographyViewProps> = ({
                           }`}
                         >
                           <Plus size={13} strokeWidth={3} />
-                          Playlist
+                          Watchlist
                         </button>
                       </div>
                     </div>

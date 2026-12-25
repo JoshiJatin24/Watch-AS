@@ -188,7 +188,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search playlists, saved titles, or TMDB movies & series..."
+                placeholder="Search watchlists, saved titles, or TMDB movies & series..."
                 className="w-full bg-transparent text-sm sm:text-base font-medium text-[#f6f2e8] placeholder:text-[#8ea39c] focus:outline-none"
               />
               {query && (
@@ -216,13 +216,13 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               {/* 1. Playlists */}
               <section>
                 <h3 className="font-mono-num text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--ink-muted)] mb-3">
-                  Your Playlists ({matchingPlaylists.length})
+                  Your Watchlists ({matchingPlaylists.length})
                 </h3>
                 {matchingPlaylists.length === 0 ? (
                   <p className="text-sm text-[var(--ink-secondary)]">
                     {normalized
-                      ? 'No Playlists Match This Search.'
-                      : 'No Playlists Yet. Head To Playlists To Create Your First One.'}
+                      ? 'No Watchlists Match This Search.'
+                      : 'No Watchlists Yet. Head To Watchlists To Create Your First One.'}
                   </p>
                 ) : (
                   <div className="grid sm:grid-cols-2 gap-2.5">
@@ -264,7 +264,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               {normalized && (
                 <section>
                   <h3 className="font-mono-num text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--ink-muted)] mb-3">
-                    In Your Playlists ({matchingPlaylistItems.length})
+                    In Your Watchlists ({matchingPlaylistItems.length})
                   </h3>
                   {matchingPlaylistItems.length === 0 ? (
                     <p className="text-sm text-[var(--ink-secondary)]">

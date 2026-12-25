@@ -35,7 +35,7 @@ export const Footer: React.FC = () => {
               Home
             </Link>
             <Link to="/playlists" className="text-[#f6f2e8] hover:text-[#c8ff2e] transition-colors">
-              Playlists
+              Watchlists
             </Link>
             <Link to="/feature" className="text-[#f6f2e8] hover:text-[#c8ff2e] transition-colors">
               Feature

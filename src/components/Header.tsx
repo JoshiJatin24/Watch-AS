@@ -12,7 +12,7 @@ interface HeaderProps {
 
 const NAV_ITEMS = [
   { id: 'home', to: '/', label: 'Home', icon: Home },
-  { id: 'playlists', to: '/playlists', label: 'Playlists', icon: ListVideo },
+  { id: 'playlists', to: '/playlists', label: 'Watchlists', icon: ListVideo },
   { id: 'feature', to: '/feature', label: 'Feature', icon: Compass },
 ];
 
@@ -324,7 +324,7 @@ export const Header: React.FC<HeaderProps> = () => {
       <ConfirmModal
         open={confirmSignOut}
         title="Sign Out Of WATCH AS?"
-        description="Your Playlists Stay Safely Saved In Supabase And Will Be Waiting When You Sign Back In."
+        description="Your Watchlists Stay Safely Saved In Supabase And Will Be Waiting When You Sign Back In."
         confirmLabel="Sign Out"
         tone="lime"
         loading={signingOut}

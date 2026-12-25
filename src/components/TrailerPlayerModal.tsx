@@ -168,7 +168,7 @@ export const TrailerPlayerModal: React.FC<TrailerPlayerModalProps> = ({
                 className="btn-3d btn-3d-lime flex-1 sm:flex-none justify-center h-9 px-3.5 text-[10.5px] tracking-wider whitespace-nowrap"
               >
                 <Plus size={13} strokeWidth={2.8} />
-                Add To Playlist
+                Add To Watchlist
               </button>
             </div>
           </div>

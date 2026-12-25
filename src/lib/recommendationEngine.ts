@@ -497,7 +497,7 @@ export async function generateHybridRecommendations(
   }
 
   // 2. Build taste profile from watched playlist titles (single source of truth)
-  onProgress?.('Profiling Your Watched Playlist Preferences...');
+  onProgress?.('Profiling Your Watched Watchlist Preferences...');
   const tasteProfile = buildTasteProfile(watchedTitles, metadataMap);
   const bridgeTitles = findBridgeTitles(seed, resolvedSeedMeta, watchedTitles, metadataMap, 2);
 

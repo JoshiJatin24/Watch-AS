@@ -1179,7 +1179,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                     }`}
                   >
                     <Plus size={14} strokeWidth={3} />
-                    Playlist
+                    Watchlist
                   </button>
                   <button
                     type="button"
@@ -1277,10 +1277,10 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                   <select
                     value={excludePlaylistId}
                     onChange={(e) => setExcludePlaylistId(e.target.value)}
-                    aria-label="Exclude titles saved in playlist"
+                    aria-label="Exclude titles saved in watchlist"
                     className="input-3d !py-2 !pl-8 !pr-8 !text-[11px] font-mono-num w-full sm:w-auto sm:min-w-[210px] appearance-none cursor-pointer [color-scheme:dark]"
                   >
-                    <option value="none">Exclude Playlist: None</option>
+                    <option value="none">Exclude Watchlist: None</option>
                     {playlists.map((pl) => (
                       <option key={pl.id} value={pl.id}>
                         Hide In: {pl.name} ({pl.items.length})
@@ -1324,7 +1324,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                   No Unwatched Recommendations Match This Filter
                 </p>
                 <p className="text-sm text-[#cdd8d1] max-w-md mx-auto">
-                  Reset The Media Type Or Excluded Playlist Filters, Or Try Another Starting Title.
+                  Reset The Media Type Or Excluded Watchlist Filters, Or Try Another Starting Title.
                 </p>
                 <div className="pt-2">
                   <button
@@ -1410,10 +1410,10 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                             className={`btn-3d flex-1 py-2 px-2.5 text-[10px] tracking-wider ${
                               isTv ? 'btn-3d-aqua' : 'btn-3d-lime'
                             }`}
-                            aria-label={`Add ${item.title} to a playlist`}
+                            aria-label={`Add ${item.title} to a watchlist`}
                           >
                             <Plus size={13} strokeWidth={3} />
-                            Playlist
+                            Watchlist
                           </button>
                         </div>
                       </div>
@@ -1627,7 +1627,7 @@ export const SuggestorTab: React.FC<SuggestorTabProps> = ({ onAddMediaToPlaylist
                       }`}
                     >
                       <Plus size={15} strokeWidth={3} />
-                      Add To Playlist
+                      Add To Watchlist
                     </button>
                     <button
                       type="button"

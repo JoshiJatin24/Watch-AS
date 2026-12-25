@@ -11,7 +11,7 @@ type AuthMode = 'login' | 'signup';
 
 const STRIP_WORDS = [
   'WATCH AS',
-  '35MM PLAYLISTS',
+  '35MM WATCHLISTS',
   'TOP REELS',
   'RANK IT',
   'MOVIE CLUB',
@@ -382,7 +382,7 @@ export const LoginPage: React.FC = () => {
           </div>
 
           <p className="text-sm font-medium text-[#d8e3dd] leading-relaxed">
-            Build, Rank, And Organize Your Personal Movie And TV-Series Playlists.
+            Build, Rank, And Organize Your Personal Movie And TV-Series Watchlists.
           </p>
 
           {/* Honest notice when Supabase env keys are not yet configured */}

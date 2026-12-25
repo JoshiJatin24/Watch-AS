@@ -1110,7 +1110,7 @@ export const WatchCalendarView: React.FC = () => {
       <ConfirmModal
         open={Boolean(manualToDelete)}
         title={`Delete "${manualToDelete?.title ?? ''}"?`}
-        description="This removes only this manual watch entry from Calendar and History. Your playlists and other watch records remain untouched."
+        description="This removes only this manual watch entry from Calendar and History. Your watchlists and other watch records remain untouched."
         confirmLabel="Delete Entry"
         tone="danger"
         loading={deletingManual}

@@ -691,7 +691,7 @@ export const EpisodeTrackerModal: React.FC<EpisodeTrackerModalProps> = ({
                           className="btn-3d btn-3d-lime h-9 px-4 text-[11px]"
                         >
                           <CheckCircle2 size={14} strokeWidth={2.7} />
-                          Mark Series Completed In Playlist
+                          Mark Series Completed In Watchlist
                         </button>
                       )}
 

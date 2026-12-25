@@ -171,10 +171,10 @@ export const MediaPosterCard: React.FC<MediaPosterCardProps> = ({
               className={`btn-3d flex-1 py-2 px-2.5 text-[10px] tracking-wider ${
                 isTv ? 'btn-3d-aqua' : 'btn-3d-lime'
               }`}
-              aria-label={`Add ${item.title} To A Playlist`}
+              aria-label={`Add ${item.title} To A Watchlist`}
             >
               <Plus size={13} strokeWidth={3} />
-              Playlist
+              Watchlist
             </button>
           )}
         </div>
