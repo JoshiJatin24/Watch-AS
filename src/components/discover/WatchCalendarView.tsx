@@ -241,6 +241,18 @@ export const WatchCalendarView: React.FC = () => {
       list.push(item);
       map.set(item.date, list);
     }
+    // Keep same-date items in crisp predictable order: movies first, then series A–Z, season, episode
+    for (const list of map.values()) {
+      list.sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'movie' ? -1 : 1;
+        const tCmp = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+        if (tCmp !== 0) return tCmp;
+        const sA = a.seasonNumber ?? 0;
+        const sB = b.seasonNumber ?? 0;
+        if (sA !== sB) return sA - sB;
+        return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
+      });
+    }
     return map;
   }, [visibleActivities]);
 

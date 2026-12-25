@@ -45,6 +45,7 @@ import { usePreferences } from '../context/PreferencesContext';
 import { useTracker } from '../context/TrackerContext';
 import { getTodayIstIso } from '../lib/dateTz';
 import { getAccentToken } from '../lib/accents';
+import { getCachedMediaMetadata } from '../lib/tmdb';
 import {
   copyTextToClipboard,
   formatPlaylistForCopy,
@@ -112,6 +113,16 @@ export const PlaylistDetailPage: React.FC = () => {
   const [sortMode, setSortMode] = useState<SortMode>('rank');
   const [alphaDir, setAlphaDir] = useState<AlphaDirection>('asc');
   const [dateDir, setDateDir] = useState<DateDirection>('newest');
+  const [watchFilterByPlaylist, setWatchFilterByPlaylist] = useState<
+    Record<string, 'mixed' | 'watched' | 'not_watched'>
+  >({});
+  const watchFilter: 'mixed' | 'watched' | 'not_watched' = id
+    ? watchFilterByPlaylist[id] ?? 'mixed'
+    : 'mixed';
+  const setWatchFilter = (next: 'mixed' | 'watched' | 'not_watched') => {
+    if (!id) return;
+    setWatchFilterByPlaylist((prev) => ({ ...prev, [id]: next }));
+  };
 
   const [addOpen, setAddOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -163,27 +174,73 @@ export const PlaylistDetailPage: React.FC = () => {
     })
   );
 
+  // Strictly classify Watch Status for filtering inside every Watchlist.
+  // Partially watched series ALWAYS belong in NOT WATCHED (never WATCHED).
+  const isItemCompletelyWatched = useCallback(
+    (item: PlaylistItem): boolean => {
+      if (item.media_type === 'movie') return Boolean(item.watched);
+      if (!item.watched) return false;
+      const epStats = getSeriesEpisodeStats(item.tmdb_id);
+      const cachedMeta = getCachedMediaMetadata(item.tmdb_id, 'tv');
+      if (
+        cachedMeta &&
+        typeof cachedMeta.number_of_episodes === 'number' &&
+        cachedMeta.number_of_episodes > 0 &&
+        epStats.watchedCount > 0 &&
+        epStats.watchedCount < cachedMeta.number_of_episodes
+      ) {
+        return false;
+      }
+      return true;
+    },
+    [getSeriesEpisodeStats]
+  );
+
+  const filterCounts = useMemo(() => {
+    if (!playlist) return { watched: 0, notWatched: 0, mixed: 0 };
+    let watched = 0;
+    let notWatched = 0;
+    for (const item of playlist.items) {
+      if (isItemCompletelyWatched(item)) watched += 1;
+      else notWatched += 1;
+    }
+    return { watched, notWatched, mixed: playlist.items.length };
+  }, [playlist, isItemCompletelyWatched]);
+
   const displayedItems = useMemo(() => {
     if (!playlist) return [];
-    const copy = [...playlist.items];
+    const filtered =
+      watchFilter === 'watched'
+        ? playlist.items.filter((i) => isItemCompletelyWatched(i))
+        : watchFilter === 'not_watched'
+          ? playlist.items.filter((i) => !isItemCompletelyWatched(i))
+          : [...playlist.items];
 
     if (isRankedPlaylist && sortMode === 'rank') {
-      return copy.sort((a, b) => a.rank - b.rank);
+      return filtered.sort((a, b) => a.rank - b.rank);
     }
 
     if (sortMode === 'alpha') {
-      return copy.sort((a, b) => {
+      return filtered.sort((a, b) => {
         const cmp = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
         return alphaDir === 'asc' ? cmp : -cmp;
       });
     }
 
-    return copy.sort((a, b) => {
+    return filtered.sort((a, b) => {
       const ta = new Date(a.added_at).getTime();
       const tb = new Date(b.added_at).getTime();
       return dateDir === 'newest' ? tb - ta : ta - tb;
     });
-  }, [playlist, isRankedPlaylist, sortMode, alphaDir, dateDir]);
+  }, [
+    playlist,
+    watchFilter,
+    isItemCompletelyWatched,
+    isRankedPlaylist,
+    sortMode,
+    alphaDir,
+    dateDir,
+  ]);
 
   const activeDragItem = useMemo(
     () => playlist?.items.find((i) => i.id === activeDragId) ?? null,
@@ -238,7 +295,7 @@ export const PlaylistDetailPage: React.FC = () => {
   const movieCount = playlist.items.filter((i) => i.media_type === 'movie').length;
   const tvCount = playlist.items.filter((i) => i.media_type === 'tv').length;
   const watchedCount = playlist.items.filter((i) => i.watched).length;
-  const isRankMode = isRankedPlaylist && sortMode === 'rank';
+  const isRankMode = isRankedPlaylist && sortMode === 'rank' && watchFilter === 'mixed';
 
   const handleSortClick = (next: SortMode) => {
     if (next === 'alpha') {
@@ -704,77 +761,137 @@ export const PlaylistDetailPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Sorting Control Bar — Static (stays at top, does not scroll down over items) */}
+      {/* Watch Status Filter + Sorting Control Bar — Static */}
       <section
         aria-label="Watchlist Sorting Controls"
-        className="window-inside-bar-bg no-print relative rounded-2xl border-2 border-[#ff5a26]/45 p-3 sm:p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5"
+        className="window-inside-bar-bg no-print relative rounded-2xl border-2 border-[#ff5a26]/45 p-3 sm:p-3.5 flex flex-col gap-3"
         style={{
           boxShadow:
             '0 1px 0 rgba(255,255,255,0.1) inset, 0 10px 24px -12px rgba(0,0,0,0.75)',
         }}
       >
-        <div className="w-full md:w-auto flex flex-col sm:flex-row sm:items-center gap-2">
-          <span className="font-mono-num text-[10px] font-bold tracking-[0.14em] text-[var(--ink-muted)] text-center sm:text-left sm:mr-1">
-            Sort By
-          </span>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Watch Status Segmented Filter: WATCHED | NOT WATCHED | MIXED */}
+          <div
+            role="group"
+            aria-label="Watch Status Filter"
+            className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 rounded-xl border-2 border-[#2e4440] bg-[#0a1211] self-center lg:self-start"
+          >
+            {(
+              [
+                {
+                  id: 'watched' as const,
+                  label: 'Watched',
+                  count: filterCounts.watched,
+                  activeClass: 'btn-3d-lime',
+                },
+                {
+                  id: 'not_watched' as const,
+                  label: 'Not Watched',
+                  count: filterCounts.notWatched,
+                  activeClass: 'btn-3d-aqua',
+                },
+                {
+                  id: 'mixed' as const,
+                  label: 'Mixed',
+                  count: filterCounts.mixed,
+                  activeClass: 'btn-3d-tangerine',
+                },
+              ]
+            ).map((opt) => {
+              const active = watchFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setWatchFilter(opt.id)}
+                  className={`btn-3d h-8 px-3 text-[10px] tracking-wider !rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    active
+                      ? opt.activeClass
+                      : '!border-0 !bg-transparent !text-[#b9cbc3] !shadow-none hover:!text-[#f6f2e8]'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  <span
+                    className="font-mono-num text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none"
+                    style={{
+                      backgroundColor: active ? 'rgba(12,15,14,0.2)' : '#162422',
+                      color: active ? '#0c0f0e' : '#cdd8d1',
+                    }}
+                  >
+                    {opt.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5">
-            {isRankedPlaylist && (
+          <div className="w-full lg:w-auto flex flex-col sm:flex-row sm:items-center justify-center lg:justify-end gap-2">
+            <span className="font-mono-num text-[10px] font-bold tracking-[0.14em] text-[var(--ink-muted)] text-center sm:text-left sm:mr-1">
+              Sort By
+            </span>
+
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5">
+              {isRankedPlaylist && (
+                <button
+                  type="button"
+                  onClick={() => handleSortClick('rank')}
+                  aria-pressed={sortMode === 'rank'}
+                  className={`btn-3d h-8 justify-center px-3 text-[10px] tracking-wider whitespace-nowrap ${
+                    sortMode === 'rank' ? 'btn-3d-lime' : 'btn-3d-surface'
+                  }`}
+                >
+                  <ArrowUpDown size={12} strokeWidth={2.6} />
+                  Rank
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => handleSortClick('rank')}
-                aria-pressed={sortMode === 'rank'}
+                onClick={() => handleSortClick('alpha')}
+                aria-pressed={sortMode === 'alpha'}
                 className={`btn-3d h-8 justify-center px-3 text-[10px] tracking-wider whitespace-nowrap ${
-                  sortMode === 'rank' ? 'btn-3d-lime' : 'btn-3d-surface'
+                  sortMode === 'alpha' ? 'btn-3d-aqua' : 'btn-3d-surface'
                 }`}
               >
-                <ArrowUpDown size={12} strokeWidth={2.6} />
-                Rank
+                {sortMode === 'alpha' && alphaDir === 'desc' ? (
+                  <ArrowUpZA size={12} strokeWidth={2.6} />
+                ) : (
+                  <ArrowDownAZ size={12} strokeWidth={2.6} />
+                )}
+                A–Z {sortMode === 'alpha' ? (alphaDir === 'asc' ? '(Asc)' : '(Desc)') : ''}
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => handleSortClick('alpha')}
-              aria-pressed={sortMode === 'alpha'}
-              className={`btn-3d h-8 justify-center px-3 text-[10px] tracking-wider whitespace-nowrap ${
-                sortMode === 'alpha' ? 'btn-3d-aqua' : 'btn-3d-surface'
-              }`}
-            >
-              {sortMode === 'alpha' && alphaDir === 'desc' ? (
-                <ArrowUpZA size={12} strokeWidth={2.6} />
-              ) : (
-                <ArrowDownAZ size={12} strokeWidth={2.6} />
-              )}
-              A–Z {sortMode === 'alpha' ? (alphaDir === 'asc' ? '(Asc)' : '(Desc)') : ''}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSortClick('date_added')}
-              aria-pressed={sortMode === 'date_added'}
-              className={`btn-3d h-8 justify-center px-3 text-[10px] tracking-wider whitespace-nowrap ${
-                sortMode === 'date_added' ? 'btn-3d-tangerine' : 'btn-3d-surface'
-              }`}
-            >
-              <CalendarClock size={12} strokeWidth={2.6} />
-              Date Added{' '}
-              {sortMode === 'date_added' ? (dateDir === 'newest' ? '(New)' : '(Old)') : ''}
-            </button>
+              <button
+                type="button"
+                onClick={() => handleSortClick('date_added')}
+                aria-pressed={sortMode === 'date_added'}
+                className={`btn-3d h-8 justify-center px-3 text-[10px] tracking-wider whitespace-nowrap ${
+                  sortMode === 'date_added' ? 'btn-3d-tangerine' : 'btn-3d-surface'
+                }`}
+              >
+                <CalendarClock size={12} strokeWidth={2.6} />
+                Date Added{' '}
+                {sortMode === 'date_added' ? (dateDir === 'newest' ? '(New)' : '(Old)') : ''}
+              </button>
+            </div>
           </div>
         </div>
 
-        <p className="font-mono-num text-[10px] text-[var(--ink-muted)] text-center md:text-right">
-          {!isRankedPlaylist
-            ? 'Unranked Watchlist'
-            : isRankMode
-              ? 'Drag Handles Or Use Arrows To Rank'
-              : 'Switch To Rank To Reorder Manually'}
+        <p className="font-mono-num text-[10px] text-[var(--ink-muted)] text-center lg:text-right">
+          {watchFilter !== 'mixed'
+            ? `Showing ${watchFilter === 'watched' ? 'Completely Watched' : 'Unwatched & Partial'} Titles · Switch To Mixed To Reorder`
+            : !isRankedPlaylist
+              ? 'Unranked Watchlist'
+              : isRankMode
+                ? 'Drag Handles Or Use Arrows To Rank'
+                : 'Switch To Rank To Reorder Manually'}
         </p>
       </section>
 
       {/* Playlist Entries */}
-      {displayedItems.length === 0 ? (
+      {playlist.items.length === 0 ? (
         <section className="window-inside-empty-bg rounded-[32px] border-2 border-[#ff5a26]/50 p-10 sm:p-16 text-center space-y-5 shadow-[0_24px_56px_-18px_rgba(0,0,0,0.85)]">
           <div
             className="mx-auto w-20 h-20 rounded-2xl border-2 border-[#0c0f0e] flex items-center justify-center rotate-3"
@@ -802,6 +919,26 @@ export const PlaylistDetailPage: React.FC = () => {
           >
             <Plus size={16} strokeWidth={3} />
             Add First Title
+          </button>
+        </section>
+      ) : displayedItems.length === 0 ? (
+        <section className="window-inside-empty-bg rounded-[28px] border-2 border-[#354a45] p-10 sm:p-14 text-center space-y-4">
+          <h2 className="font-display font-black text-xl sm:text-2xl text-[var(--ink-primary)]">
+            {watchFilter === 'watched'
+              ? 'No Completely Watched Titles Yet'
+              : 'All Titles In This Watchlist Are Watched'}
+          </h2>
+          <p className="text-xs sm:text-sm text-[var(--ink-secondary)] max-w-md mx-auto">
+            {watchFilter === 'watched'
+              ? 'Partially Watched Series Stay Under Not Watched Until Every Episode Is Completed.'
+              : 'Switch Back To Mixed To View All Titles Or Reorder Your Watchlist.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => setWatchFilter('mixed')}
+            className="btn-3d btn-3d-tangerine px-5 py-2.5 text-xs tracking-wider"
+          >
+            Show Mixed (All Titles)
           </button>
         </section>
       ) : (

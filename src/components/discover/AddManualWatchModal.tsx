@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Clock,
   Film,
+  Layers,
   Plus,
   Search,
   Sparkles,
@@ -30,7 +31,11 @@ import {
   isTmdbConfigured,
   searchTmdbMedia,
 } from '../../lib/tmdb';
-import { formatEpisodeCode, getTodayIstIso } from '../../lib/dateTz';
+import {
+  formatEpisodeCode,
+  formatShortCalendarDate,
+  getTodayIstIso,
+} from '../../lib/dateTz';
 import { formatReleaseYear, toTitleCase } from '../../lib/format';
 import { useTracker } from '../../context/TrackerContext';
 import { usePlaylists } from '../../context/PlaylistContext';
@@ -42,6 +47,10 @@ interface AddManualWatchModalProps {
   defaultDate?: string;
   onAdded?: (watchedOn: string) => void;
   onClose: () => void;
+}
+
+function epKey(seasonNum: number, epNum: number): string {
+  return `${seasonNum}:${epNum}`;
 }
 
 export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
@@ -60,6 +69,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     addManualWatchEntries,
     upsertMediaLog,
     bulkMarkSeasonWatched,
+    toggleMediaCalendarExclusion,
   } = useTracker();
 
   const [mediaType, setMediaType] = useState<MediaType>('movie');
@@ -71,21 +81,32 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
   const [selectedTitle, setSelectedTitle] = useState<TmdbMediaItem | null>(null);
   const [watchedDate, setWatchedDate] = useState<string>(defaultDate || getTodayIstIso());
 
-  // TV Season & Multi-Episode Selection State
+  // TV Season & Multi-Season Episode Selection State
   const [seasons, setSeasons] = useState<TmdbSeasonSummary[]>([]);
   const [seasonsLoading, setSeasonsLoading] = useState(false);
   const [seasonsError, setSeasonsError] = useState<string | null>(null);
-  const [selectedSeasonNum, setSelectedSeasonNum] = useState<number | null>(null);
+  const [activeSeasonNum, setActiveSeasonNum] = useState<number | null>(null);
   const [seasonDetailsMap, setSeasonDetailsMap] = useState<Record<number, TmdbSeasonDetails>>({});
   const [episodesLoading, setEpisodesLoading] = useState(false);
   const [episodesError, setEpisodesError] = useState<string | null>(null);
-  const [selectedEpNumbers, setSelectedEpNumbers] = useState<Set<number>>(new Set());
+  const [selectingAllSeasons, setSelectingAllSeasons] = useState(false);
+
+  // Persistent multi-season selection keyed as `${seasonNum}:${episodeNum}`
+  const [selectedEpKeys, setSelectedEpKeys] = useState<Set<string>>(new Set());
+
+  // If a Watchlisted series is currently hidden from Calendar, offer explicit unhide
+  const [unhideHiddenSeries, setUnhideHiddenSeries] = useState(true);
 
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const prevOpenRef = useRef(false);
+  const seasonDetailsRef = useRef<Record<number, TmdbSeasonDetails>>({});
+
+  useEffect(() => {
+    seasonDetailsRef.current = seasonDetailsMap;
+  }, [seasonDetailsMap]);
 
   // Reset form strictly when transitioning closed -> open
   useEffect(() => {
@@ -104,10 +125,13 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     );
     setSeasons([]);
     setSeasonsError(null);
-    setSelectedSeasonNum(null);
+    setActiveSeasonNum(null);
     setSeasonDetailsMap({});
+    seasonDetailsRef.current = {};
     setEpisodesError(null);
-    setSelectedEpNumbers(new Set());
+    setSelectingAllSeasons(false);
+    setSelectedEpKeys(new Set());
+    setUnhideHiddenSeries(true);
     setSubmitError(null);
     setSaving(false);
 
@@ -179,9 +203,10 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     setSeasonsLoading(true);
     setSeasonsError(null);
     setSeasons([]);
-    setSelectedSeasonNum(null);
+    setActiveSeasonNum(null);
     setSeasonDetailsMap({});
-    setSelectedEpNumbers(new Set());
+    seasonDetailsRef.current = {};
+    setSelectedEpKeys(new Set());
     setEpisodesError(null);
 
     fetchTvSeasonsList(selectedTitle.id, controller.signal)
@@ -191,7 +216,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
         const firstRegular =
           res.seasons.find((s) => s.season_number > 0) || res.seasons[0];
         if (firstRegular) {
-          setSelectedSeasonNum(firstRegular.season_number);
+          setActiveSeasonNum(firstRegular.season_number);
         }
       })
       .catch((err) => {
@@ -210,29 +235,33 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     return () => controller.abort();
   }, [open, selectedTitle]);
 
-  // Load episodes whenever selected season changes
+  // Load episodes whenever active season changes
   useEffect(() => {
     if (
       !open ||
       !selectedTitle ||
       selectedTitle.media_type !== 'tv' ||
-      selectedSeasonNum === null
+      activeSeasonNum === null
     ) {
       return;
     }
-    if (seasonDetailsMap[selectedSeasonNum]) {
+    if (seasonDetailsRef.current[activeSeasonNum]) {
       return;
     }
 
     const controller = new AbortController();
-    const targetSeason = selectedSeasonNum;
+    const targetSeason = activeSeasonNum;
     setEpisodesLoading(true);
     setEpisodesError(null);
 
     fetchTvSeasonDetails(selectedTitle.id, targetSeason, controller.signal)
       .then((details) => {
         if (controller.signal.aborted) return;
-        setSeasonDetailsMap((prev) => ({ ...prev, [targetSeason]: details }));
+        setSeasonDetailsMap((prev) => {
+          const next = { ...prev, [targetSeason]: details };
+          seasonDetailsRef.current = next;
+          return next;
+        });
       })
       .catch((err) => {
         if ((err as Error).name !== 'AbortError') {
@@ -248,16 +277,14 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       });
 
     return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, selectedTitle, selectedSeasonNum]);
+  }, [open, selectedTitle, activeSeasonNum]);
 
   const activeEpisodes: TmdbEpisodeDetail[] = useMemo(() => {
-    if (selectedSeasonNum === null) return [];
-    return seasonDetailsMap[selectedSeasonNum]?.episodes || [];
-  }, [seasonDetailsMap, selectedSeasonNum]);
+    if (activeSeasonNum === null) return [];
+    return seasonDetailsMap[activeSeasonNum]?.episodes || [];
+  }, [seasonDetailsMap, activeSeasonNum]);
 
-  // Precompute active Watchlist membership and watched keys so Add Watched Titles
-  // syncs directly with Watchlists (no duplicates) and detects full-series completion.
+  // Precompute active Watchlist membership and watched status
   const {
     playlistWatchedMovies,
     playlistSeriesIds,
@@ -293,102 +320,240 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       : playlistSeriesIds.has(selectedTitle.id);
   }, [selectedTitle, allWatchlistMovieItems, playlistSeriesIds]);
 
-  // Track which episodes in the active season are already logged on the chosen date
-  const alreadyLoggedEpNums = useMemo(() => {
-    const logged = new Set<number>();
-    if (!selectedTitle || selectedTitle.media_type !== 'tv' || selectedSeasonNum === null) {
-      return logged;
+  const existingSeriesLog = useMemo(() => {
+    if (!selectedTitle || selectedTitle.media_type !== 'tv') return null;
+    return (
+      mediaLogs.find((l) => l.media_type === 'tv' && l.tmdb_id === selectedTitle.id) || null
+    );
+  }, [selectedTitle, mediaLogs]);
+
+  const seriesIsHiddenFromCalendar = Boolean(
+    selectedInWatchlist && existingSeriesLog?.exclude_from_calendar
+  );
+
+  // ============================================================
+  // SOURCE OF TRUTH: Existing Watched Progress (READ-ONLY)
+  // Automatically recognizes already-watched episodes, seasons, and movies
+  // across episode_progress, movie_watch_logs, manual_watch_entries, and Watchlists.
+  // ============================================================
+  const watchedEpInfoMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { dates: Set<string>; latestDate: string | null; inTracker: boolean }
+    >();
+    if (!selectedTitle || selectedTitle.media_type !== 'tv') return map;
+
+    const record = (sNum: number, eNum: number, dateStr: string | null, inTracker: boolean) => {
+      const k = epKey(sNum, eNum);
+      const clean = dateStr ? dateStr.slice(0, 10) : null;
+      const cur = map.get(k);
+      if (cur) {
+        if (clean) {
+          cur.dates.add(clean);
+          if (!cur.latestDate || clean > cur.latestDate) cur.latestDate = clean;
+        }
+        if (inTracker) cur.inTracker = true;
+      } else {
+        const dates = new Set<string>();
+        if (clean) dates.add(clean);
+        map.set(k, { dates, latestDate: clean, inTracker });
+      }
+    };
+
+    for (const ep of episodes) {
+      if (ep.series_tmdb_id === selectedTitle.id && ep.watched) {
+        record(ep.season_number, ep.episode_number, ep.watched_on, true);
+      }
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(watchedDate)) return logged;
 
     for (const m of manualEntries) {
       if (
         m.media_type === 'tv' &&
         m.tmdb_id === selectedTitle.id &&
-        m.season_number === selectedSeasonNum &&
-        m.episode_number !== null &&
-        m.watched_on.slice(0, 10) === watchedDate
+        m.season_number !== null &&
+        m.episode_number !== null
       ) {
-        logged.add(m.episode_number);
+        record(m.season_number, m.episode_number, m.watched_on, false);
       }
     }
 
-    for (const ep of episodes) {
+    return map;
+  }, [selectedTitle, episodes, manualEntries]);
+
+  // Per-season watched count & newly-selected count
+  const seasonProgressMap = useMemo(() => {
+    const map = new Map<number, { watchedCount: number; newlySelectedCount: number }>();
+    for (const [key] of watchedEpInfoMap.entries()) {
+      const sNum = Number(key.split(':')[0]);
+      const cur = map.get(sNum) || { watchedCount: 0, newlySelectedCount: 0 };
+      cur.watchedCount += 1;
+      map.set(sNum, cur);
+    }
+    for (const key of selectedEpKeys) {
+      const sNum = Number(key.split(':')[0]);
+      const cur = map.get(sNum) || { watchedCount: 0, newlySelectedCount: 0 };
+      cur.newlySelectedCount += 1;
+      map.set(sNum, cur);
+    }
+    return map;
+  }, [watchedEpInfoMap, selectedEpKeys]);
+
+  // Movie existing watched recognition across Watchlist + movie_watch_logs + manual_watch_entries
+  const movieWatchedInfo = useMemo(() => {
+    if (!selectedTitle || selectedTitle.media_type !== 'movie') {
+      return { isWatched: false, latestDate: null as string | null, sameDateLogged: false };
+    }
+    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(watchedDate);
+    const dates = new Set<string>();
+    let isWatched = playlistWatchedMovies.has(selectedTitle.id);
+
+    for (const log of mediaLogs) {
       if (
-        ep.watched &&
-        playlistSeriesIds.has(ep.series_tmdb_id) &&
-        ep.series_tmdb_id === selectedTitle.id &&
-        ep.season_number === selectedSeasonNum &&
-        ep.watched_on?.slice(0, 10) === watchedDate
-      ) {
-        logged.add(ep.episode_number);
-      }
-    }
-    return logged;
-  }, [selectedTitle, selectedSeasonNum, watchedDate, manualEntries, episodes, playlistSeriesIds]);
-
-  // Check if selected movie is already logged on the chosen date
-  const movieAlreadyLoggedOnDate = useMemo(() => {
-    if (!selectedTitle || selectedTitle.media_type !== 'movie') return false;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(watchedDate)) return false;
-
-    const dupManual = manualEntries.some(
-      (m) =>
-        m.media_type === 'movie' &&
-        m.tmdb_id === selectedTitle.id &&
-        m.watched_on.slice(0, 10) === watchedDate
-    );
-    if (dupManual) return true;
-
-    return mediaLogs.some(
-      (log) =>
         log.media_type === 'movie' &&
         log.tmdb_id === selectedTitle.id &&
-        log.watched_on?.slice(0, 10) === watchedDate &&
+        log.watched_on &&
         playlistWatchedMovies.has(log.tmdb_id)
+      ) {
+        dates.add(log.watched_on.slice(0, 10));
+        isWatched = true;
+      }
+    }
+
+    for (const m of manualEntries) {
+      if (m.media_type === 'movie' && m.tmdb_id === selectedTitle.id) {
+        dates.add(m.watched_on.slice(0, 10));
+        isWatched = true;
+      }
+    }
+
+    const sortedDates = Array.from(dates).sort((a, b) => b.localeCompare(a));
+    return {
+      isWatched,
+      latestDate: sortedDates[0] || null,
+      sameDateLogged: validDate ? dates.has(watchedDate) : false,
+    };
+  }, [selectedTitle, watchedDate, playlistWatchedMovies, mediaLogs, manualEntries]);
+
+  // Helper: is an episode already logged on the exact currently-selected date?
+  const isLoggedOnSelectedDate = (seasonNum: number, epNum: number): boolean => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(watchedDate)) return false;
+    const info = watchedEpInfoMap.get(epKey(seasonNum, epNum));
+    return Boolean(info && info.dates.has(watchedDate));
+  };
+
+  // Unwatched & non-duplicate episodes inside the active season
+  const activeUnwatchedEpisodes = useMemo(() => {
+    if (activeSeasonNum === null) return [];
+    return activeEpisodes.filter((ep) => {
+      const info = watchedEpInfoMap.get(epKey(activeSeasonNum, ep.episode_number));
+      if (info && info.dates.has(watchedDate)) return false;
+      return !info;
+    });
+  }, [activeEpisodes, activeSeasonNum, watchedEpInfoMap, watchedDate]);
+
+  const activeSeasonAllUnwatchedSelected =
+    activeSeasonNum !== null &&
+    activeUnwatchedEpisodes.length > 0 &&
+    activeUnwatchedEpisodes.every((ep) =>
+      selectedEpKeys.has(epKey(activeSeasonNum, ep.episode_number))
     );
-  }, [selectedTitle, watchedDate, manualEntries, mediaLogs, playlistWatchedMovies]);
 
-  // Available (non-duplicate) episodes for current date
-  const selectableEpisodes = useMemo(
-    () => activeEpisodes.filter((ep) => !alreadyLoggedEpNums.has(ep.episode_number)),
-    [activeEpisodes, alreadyLoggedEpNums]
-  );
+  // Filter out any selected episode that is already logged on the exact chosen date
+  const validSelectedEpKeys = useMemo(() => {
+    const out: string[] = [];
+    for (const k of selectedEpKeys) {
+      const [sStr, eStr] = k.split(':');
+      const sNum = Number(sStr);
+      const eNum = Number(eStr);
+      const info = watchedEpInfoMap.get(k);
+      if (info && /^\d{4}-\d{2}-\d{2}$/.test(watchedDate) && info.dates.has(watchedDate)) {
+        continue;
+      }
+      if (Number.isInteger(sNum) && Number.isInteger(eNum)) {
+        out.push(k);
+      }
+    }
+    return out;
+  }, [selectedEpKeys, watchedEpInfoMap, watchedDate]);
 
-  // Selected valid episode objects (automatically excludes any episode already logged on the chosen date)
-  const selectedEpisodesList = useMemo(
-    () =>
-      selectableEpisodes.filter((ep) => selectedEpNumbers.has(ep.episode_number)),
-    [selectableEpisodes, selectedEpNumbers]
-  );
-
-  const allSeasonSelected =
-    selectableEpisodes.length > 0 &&
-    selectedEpisodesList.length === selectableEpisodes.length;
-
-  const toggleEpisode = (epNum: number) => {
-    if (alreadyLoggedEpNums.has(epNum)) return;
+  const toggleEpisode = (seasonNum: number, epNum: number) => {
+    if (isLoggedOnSelectedDate(seasonNum, epNum)) return;
     setSubmitError(null);
-    setSelectedEpNumbers((prev) => {
+    const k = epKey(seasonNum, epNum);
+    setSelectedEpKeys((prev) => {
       const next = new Set(prev);
-      if (next.has(epNum)) next.delete(epNum);
-      else next.add(epNum);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
       return next;
     });
   };
 
-  const handleSelectAllSeason = () => {
+  const handleToggleActiveSeason = () => {
+    if (activeSeasonNum === null || activeUnwatchedEpisodes.length === 0) return;
     setSubmitError(null);
-    if (allSeasonSelected) {
-      setSelectedEpNumbers(new Set());
-    } else {
-      setSelectedEpNumbers(new Set(selectableEpisodes.map((ep) => ep.episode_number)));
+    setSelectedEpKeys((prev) => {
+      const next = new Set(prev);
+      if (activeSeasonAllUnwatchedSelected) {
+        for (const ep of activeUnwatchedEpisodes) {
+          next.delete(epKey(activeSeasonNum, ep.episode_number));
+        }
+      } else {
+        for (const ep of activeUnwatchedEpisodes) {
+          next.add(epKey(activeSeasonNum, ep.episode_number));
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllSeasons = async () => {
+    if (!selectedTitle || selectedTitle.media_type !== 'tv' || selectingAllSeasons) return;
+    const regularSeasons = seasons.filter((s) => s.season_number > 0 && s.episode_count > 0);
+    if (regularSeasons.length === 0) return;
+
+    setSubmitError(null);
+    setSelectingAllSeasons(true);
+
+    try {
+      const fetchedDetails: Record<number, TmdbSeasonDetails> = { ...seasonDetailsRef.current };
+      for (const s of regularSeasons) {
+        if (!fetchedDetails[s.season_number]) {
+          const details = await fetchTvSeasonDetails(selectedTitle.id, s.season_number);
+          fetchedDetails[s.season_number] = details;
+        }
+      }
+      seasonDetailsRef.current = fetchedDetails;
+      setSeasonDetailsMap(fetchedDetails);
+
+      setSelectedEpKeys((prev) => {
+        const next = new Set(prev);
+        for (const s of regularSeasons) {
+          const details = fetchedDetails[s.season_number];
+          if (!details) continue;
+          for (const ep of details.episodes) {
+            const k = epKey(s.season_number, ep.episode_number);
+            const info = watchedEpInfoMap.get(k);
+            // Automatically keep previously watched episodes untouched; select all unwatched episodes!
+            if (info) continue;
+            next.add(k);
+          }
+        }
+        return next;
+      });
+    } catch (err) {
+      setSubmitError(
+        toTitleCase(
+          err instanceof Error ? err.message : 'Could Not Load All Seasons From TMDB.'
+        )
+      );
+    } finally {
+      setSelectingAllSeasons(false);
     }
   };
 
-  const handleClearEpisodes = () => {
+  const handleClearSelection = () => {
     setSubmitError(null);
-    setSelectedEpNumbers(new Set());
+    setSelectedEpKeys(new Set());
   };
 
   const handleSwitchType = (next: MediaType) => {
@@ -397,9 +562,10 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     setSelectedTitle(null);
     setResults([]);
     setSeasons([]);
-    setSelectedSeasonNum(null);
+    setActiveSeasonNum(null);
     setSeasonDetailsMap({});
-    setSelectedEpNumbers(new Set());
+    seasonDetailsRef.current = {};
+    setSelectedEpKeys(new Set());
     setSubmitError(null);
     setSearchError(null);
   };
@@ -415,7 +581,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     }
 
     if (selectedTitle.media_type === 'movie') {
-      if (movieAlreadyLoggedOnDate) {
+      if (movieWatchedInfo.sameDateLogged) {
         setSubmitError(
           'This Movie Is Already Logged For That Date. Pick A Different Date To Log A Rewatch.'
         );
@@ -426,14 +592,12 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       const matchingWatchlistItems = allWatchlistMovieItems.get(selectedTitle.id) || [];
 
       if (matchingWatchlistItems.length > 0) {
-        // Movie exists in one or more Watchlists:
-        // Sync directly with movie_watch_logs + mark Watched across ALL Watchlists (zero duplicates).
         const existingLog = mediaLogs.find(
           (l) => l.media_type === 'movie' && l.tmdb_id === selectedTitle.id
         );
         const allWatchedInWatchlists = matchingWatchlistItems.every((i) => i.watched);
 
-        if (!allWatchedInWatchlists || !existingLog?.watched_on) {
+        if (!allWatchedInWatchlists || !existingLog?.watched_on || existingLog.exclude_from_calendar) {
           const logRes = await upsertMediaLog({
             tmdb_id: selectedTitle.id,
             media_type: 'movie',
@@ -461,7 +625,11 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
             }
           }
           setSaving(false);
-          onAdded?.(watchedDate);
+          onAdded?.(
+            existingLog?.watched_on && allWatchedInWatchlists
+              ? existingLog.watched_on.slice(0, 10)
+              : watchedDate
+          );
           onClose();
           return;
         }
@@ -506,8 +674,8 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       return;
     }
 
-    // TV Series — Multi-Episode Batch Save + Watchlist Episode Sync & Completion Detection
-    if (selectedSeasonNum === null || selectedEpisodesList.length === 0) {
+    // TV Series — Multi-Season / All-Seasons / Individual Episodes Batch Save
+    if (validSelectedEpKeys.length === 0) {
       setSubmitError('Please Select At Least One Episode To Add.');
       return;
     }
@@ -515,21 +683,52 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     setSaving(true);
     const inWatchlist = playlistSeriesIds.has(selectedTitle.id);
 
+    // Resolve episode metadata for every selected key from seasonDetailsRef
+    const resolvedEpisodes: Array<{ seasonNum: number; ep: TmdbEpisodeDetail }> = [];
+    for (const k of validSelectedEpKeys) {
+      const [sStr, eStr] = k.split(':');
+      const sNum = Number(sStr);
+      const eNum = Number(eStr);
+      let details = seasonDetailsRef.current[sNum];
+      if (!details) {
+        try {
+          details = await fetchTvSeasonDetails(selectedTitle.id, sNum);
+          seasonDetailsRef.current = { ...seasonDetailsRef.current, [sNum]: details };
+        } catch (err) {
+          setSaving(false);
+          setSubmitError(
+            toTitleCase(
+              err instanceof Error ? err.message : 'Could Not Load Selected Season Episodes.'
+            )
+          );
+          return;
+        }
+      }
+      const ep = details.episodes.find((item) => item.episode_number === eNum);
+      if (ep) resolvedEpisodes.push({ seasonNum: sNum, ep });
+    }
+
+    if (resolvedEpisodes.length === 0) {
+      setSaving(false);
+      setSubmitError('No Valid Episodes Selected To Save.');
+      return;
+    }
+
     if (inWatchlist) {
-      // Partition episodes: unwatched/undated sync straight into episode_progress (zero duplicates);
-      // already-watched episodes on a different date preserve original dates and log rewatches manually.
+      // Partition: unwatched/undated sync into episode_progress (zero duplicates);
+      // already-watched episodes explicitly selected for a different date log as rewatches.
       const epLookup = new Map<string, (typeof episodes)[number]>();
       for (const ep of episodes) {
         if (ep.series_tmdb_id === selectedTitle.id) {
-          epLookup.set(`${ep.season_number}:${ep.episode_number}`, ep);
+          epLookup.set(epKey(ep.season_number, ep.episode_number), ep);
         }
       }
 
-      const toMarkInTracker: TmdbEpisodeDetail[] = [];
+      const toMarkInTracker: Array<{ seasonNum: number; ep: TmdbEpisodeDetail }> = [];
       const rewatchEntries: ManualWatchEntryInput[] = [];
 
-      for (const ep of selectedEpisodesList) {
-        const existingEp = epLookup.get(`${selectedSeasonNum}:${ep.episode_number}`);
+      for (const item of resolvedEpisodes) {
+        const existingEp = epLookup.get(epKey(item.seasonNum, item.ep.episode_number));
         if (existingEp && existingEp.watched && existingEp.watched_on) {
           rewatchEntries.push({
             media_type: 'tv',
@@ -537,26 +736,26 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
             title: selectedTitle.title,
             poster_path: selectedTitle.poster_path,
             release_date: selectedTitle.release_date,
-            season_number: selectedSeasonNum,
-            episode_number: ep.episode_number,
-            episode_tmdb_id: ep.id,
-            episode_name: ep.name,
-            still_path: ep.still_path,
-            runtime_minutes: ep.runtime,
+            season_number: item.seasonNum,
+            episode_number: item.ep.episode_number,
+            episode_tmdb_id: item.ep.id,
+            episode_name: item.ep.name,
+            still_path: item.ep.still_path,
+            runtime_minutes: item.ep.runtime,
             watched_on: watchedDate,
           });
         } else {
-          toMarkInTracker.push(ep);
+          toMarkInTracker.push(item);
         }
       }
 
       if (toMarkInTracker.length > 0) {
         const trackerRes = await bulkMarkSeasonWatched(
-          toMarkInTracker.map((ep) => ({
+          toMarkInTracker.map(({ seasonNum, ep }) => ({
             series_tmdb_id: selectedTitle.id,
             series_title: selectedTitle.title,
             series_poster_path: selectedTitle.poster_path,
-            season_number: selectedSeasonNum,
+            season_number: seasonNum,
             episode_number: ep.episode_number,
             episode_tmdb_id: ep.id,
             episode_name: ep.name,
@@ -583,9 +782,25 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
         }
       }
 
-      // Automatic Full-Series Completion Detection:
-      // Mark the series Watched in ALL Watchlists ONLY when EVERY available episode
-      // across EVERY regular season (season_number > 0) is verified watched.
+      // If series was previously hidden from Calendar and user explicitly opts to show it
+      if (seriesIsHiddenFromCalendar && unhideHiddenSeries) {
+        const visRes = await toggleMediaCalendarExclusion(
+          {
+            tmdb_id: selectedTitle.id,
+            media_type: 'tv',
+            title: selectedTitle.title,
+            poster_path: selectedTitle.poster_path,
+            release_date: selectedTitle.release_date,
+            runtime_minutes: null,
+          },
+          false
+        );
+        if (visRes.error) {
+          console.error('[WATCH AS][Calendar] Unhide Series Warning:', visRes.error);
+        }
+      }
+
+      // Automatic Full-Series Completion Detection across ALL regular seasons
       const regularSeasons = seasons.filter(
         (s) => s.season_number > 0 && s.episode_count > 0
       );
@@ -593,11 +808,11 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
         const watchedSet = new Set<string>();
         for (const ep of episodes) {
           if (ep.series_tmdb_id === selectedTitle.id && ep.watched) {
-            watchedSet.add(`${ep.season_number}:${ep.episode_number}`);
+            watchedSet.add(epKey(ep.season_number, ep.episode_number));
           }
         }
-        for (const ep of toMarkInTracker) {
-          watchedSet.add(`${selectedSeasonNum}:${ep.episode_number}`);
+        for (const { seasonNum, ep } of toMarkInTracker) {
+          watchedSet.add(epKey(seasonNum, ep.episode_number));
         }
 
         const totalRegularCount = regularSeasons.reduce(
@@ -615,10 +830,11 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
           let hasAtLeastOneEpisode = false;
 
           for (const s of regularSeasons) {
-            let details = seasonDetailsMap[s.season_number];
+            let details = seasonDetailsRef.current[s.season_number];
             if (!details) {
               try {
                 details = await fetchTvSeasonDetails(selectedTitle.id, s.season_number);
+                seasonDetailsRef.current = { ...seasonDetailsRef.current, [s.season_number]: details };
               } catch {
                 allVerifiedComplete = false;
                 break;
@@ -627,7 +843,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
             if (details.episodes.length === 0) continue;
             hasAtLeastOneEpisode = true;
             const seasonAllWatched = details.episodes.every((ep) =>
-              watchedSet.has(`${s.season_number}:${ep.episode_number}`)
+              watchedSet.has(epKey(s.season_number, ep.episode_number))
             );
             if (!seasonAllWatched) {
               allVerifiedComplete = false;
@@ -658,14 +874,14 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       return;
     }
 
-    // Series is NOT in any Watchlist: keep existing manual-only behavior.
-    const inputs: ManualWatchEntryInput[] = selectedEpisodesList.map((ep) => ({
+    // Series is NOT in any Watchlist: save all selected episodes across all selected seasons manually.
+    const inputs: ManualWatchEntryInput[] = resolvedEpisodes.map(({ seasonNum, ep }) => ({
       media_type: 'tv',
       tmdb_id: selectedTitle.id,
       title: selectedTitle.title,
       poster_path: selectedTitle.poster_path,
       release_date: selectedTitle.release_date,
-      season_number: selectedSeasonNum,
+      season_number: seasonNum,
       episode_number: ep.episode_number,
       episode_tmdb_id: ep.id,
       episode_name: ep.name,
@@ -691,7 +907,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
   const currentStep = !selectedTitle
     ? 1
     : isTvMode
-      ? selectedEpisodesList.length > 0
+      ? validSelectedEpKeys.length > 0
         ? 3
         : 2
       : 2;
@@ -699,7 +915,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
   const steps = isTvMode
     ? [
         { num: 1, label: 'Find Series' },
-        { num: 2, label: 'Pick Episodes' },
+        { num: 2, label: 'Pick Seasons & Episodes' },
         { num: 3, label: 'Save Date' },
       ]
     : [
@@ -707,15 +923,36 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
         { num: 2, label: 'Pick Date' },
       ];
 
+  const activeSeasonLabel =
+    activeSeasonNum === null
+      ? 'Season'
+      : activeSeasonNum > 0
+        ? `Season ${activeSeasonNum}`
+        : 'Specials';
+
   const submitLabel = saving
     ? 'Saving Entries...'
     : selectedTitle?.media_type === 'tv'
-      ? selectedEpisodesList.length === 0
+      ? validSelectedEpKeys.length === 0
         ? 'Select Episodes To Add'
-        : selectedEpisodesList.length === 1
+        : validSelectedEpKeys.length === 1
           ? 'Add 1 Episode'
-          : `Add ${selectedEpisodesList.length} Episodes`
-      : 'Add Movie To Calendar';
+          : `Add ${validSelectedEpKeys.length} Episodes`
+      : movieWatchedInfo.isWatched && !movieWatchedInfo.sameDateLogged
+        ? 'Log Movie Rewatch'
+        : 'Add Movie To Calendar';
+
+  // Selected season breakdown summary (for clarity when multiple seasons are selected)
+  const selectedSeasonsSummary = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const k of validSelectedEpKeys) {
+      const sNum = Number(k.split(':')[0]);
+      counts.set(sNum, (counts.get(sNum) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([sNum, cnt]) => `${sNum > 0 ? `S${sNum}` : 'SP'}: ${cnt}`);
+  }, [validSelectedEpKeys]);
 
   return (
     <AnimatePresence>
@@ -726,7 +963,6 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
           aria-modal="true"
           aria-labelledby="add-manual-watch-title"
         >
-          {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -735,7 +971,6 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
             className="absolute inset-0 bg-black/84"
           />
 
-          {/* Modal Shell */}
           <motion.div
             initial={{ opacity: 0, scale: 0.95, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -744,10 +979,10 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
             className="relative w-full max-w-3xl rounded-[26px] sm:rounded-[30px] border-2 bg-[#0a1211] overflow-hidden max-h-[92vh] flex flex-col min-w-0"
             style={{
               borderColor: `${accentColor}99`,
-              boxShadow: `0 1px 0 rgba(255,255,255,0.12) inset, 0 10px 0 0 #060908, 0 36px 80px -16px rgba(0,0,0,0.95)`,
+              boxShadow:
+                '0 1px 0 rgba(255,255,255,0.12) inset, 0 10px 0 0 #060908, 0 36px 80px -16px rgba(0,0,0,0.95)',
             }}
           >
-            {/* Top Accent Rail */}
             <div
               aria-hidden="true"
               className="pointer-events-none h-[3px] w-full shrink-0"
@@ -799,7 +1034,6 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                 </button>
               </div>
 
-              {/* Step Progress Bar + Type Switcher Row */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="inline-flex items-center gap-1 p-1 rounded-xl border-2 border-[#283c38] bg-[#0d1615] self-start">
                   <button
@@ -828,7 +1062,6 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                   </button>
                 </div>
 
-                {/* Compact Step Pills */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   {steps.map((step, idx) => {
                     const isActive = currentStep === step.num;
@@ -865,7 +1098,6 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                 </div>
               </div>
 
-              {/* Search Input (Step 1) */}
               {!selectedTitle && (
                 <div className="relative">
                   <Search
@@ -930,12 +1162,12 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                       <p className="font-display font-bold text-base sm:text-lg text-[#f6f2e8]">
                         {mediaType === 'movie'
                           ? 'Find A Movie To Log'
-                          : 'Find A TV Series To Log Multiple Episodes'}
+                          : 'Find A TV Series To Log Seasons Or Episodes'}
                       </p>
                       <p className="text-xs text-[#9cb2aa] max-w-md mx-auto leading-relaxed">
                         {mediaType === 'movie'
                           ? 'Search By Title, Pick Your Exact Watch Date, And Sync Directly With Your Calendar And Watchlists.'
-                          : 'Select A Series, Pick A Season, Check One Or Many Episodes, Choose Your Watch Date, And Sync With Your Watchlists.'}
+                          : 'Existing Watched Seasons And Episodes Are Automatically Recognized. Select All Seasons, Multiple Seasons, Or Individual Episodes.'}
                       </p>
                     </div>
                   )}
@@ -1062,19 +1294,30 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                           <p className="font-mono-num text-[11px] text-[#9cb2aa]">
                             Released {formatReleaseYear(selectedTitle.release_date)}
                           </p>
-                          {selectedInWatchlist && (
-                            <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-bold px-2 py-0.5 rounded-md border border-[#ffd13b]/45 bg-[#1b1709] text-[#ffd13b]">
-                              <Check size={10} strokeWidth={3} />
-                              Syncs With Watchlist
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {selectedInWatchlist && (
+                              <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-bold px-2 py-0.5 rounded-md border border-[#ffd13b]/45 bg-[#1b1709] text-[#ffd13b]">
+                                <Check size={10} strokeWidth={3} />
+                                Syncs With Watchlist
+                              </span>
+                            )}
+                            {selectedTitle.media_type === 'movie' && movieWatchedInfo.isWatched && (
+                              <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-bold px-2 py-0.5 rounded-md border border-[#c8ff2e]/50 bg-[#14200e] text-[#c8ff2e]">
+                                <Check size={10} strokeWidth={3} />
+                                Already Watched
+                                {movieWatchedInfo.latestDate
+                                  ? ` · ${formatShortCalendarDate(movieWatchedInfo.latestDate)}`
+                                  : ''}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => {
                           setSelectedTitle(null);
-                          setSelectedEpNumbers(new Set());
+                          setSelectedEpKeys(new Set());
                           setSubmitError(null);
                         }}
                         className="btn-3d btn-3d-surface h-8 px-3 text-[11px] shrink-0"
@@ -1109,17 +1352,47 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Duplicate Notice for Movies */}
-                  {selectedTitle.media_type === 'movie' && movieAlreadyLoggedOnDate && (
+                  {/* Movie Already Watched / Same-Date Notice */}
+                  {selectedTitle.media_type === 'movie' && movieWatchedInfo.sameDateLogged && (
                     <div className="rounded-2xl border-2 border-[#ff7a4d]/70 bg-[#22130e] p-3.5 flex items-start gap-2.5 text-xs text-[#ffd6c5]">
                       <AlertCircle size={16} className="shrink-0 mt-0.5 text-[#ff7a4d]" />
                       <span>
-                        This Movie Is Already Logged On {watchedDate}. Pick A Different Date To Log A Rewatch.
+                        This Movie Is Already Logged On {formatShortCalendarDate(watchedDate)}. Pick A Different Date To Log A Rewatch.
                       </span>
                     </div>
                   )}
 
-                  {/* TV Series: Season Picker + Multi-Episode Checkbox List */}
+                  {selectedTitle.media_type === 'movie' &&
+                    movieWatchedInfo.isWatched &&
+                    !movieWatchedInfo.sameDateLogged && (
+                      <div className="rounded-2xl border-2 border-[#c8ff2e]/45 bg-[#121b0f] p-3.5 flex items-start gap-2.5 text-xs text-[#dffaa0]">
+                        <Check size={16} className="shrink-0 mt-0.5 text-[#c8ff2e]" />
+                        <span>
+                          Recognized As Already Watched
+                          {movieWatchedInfo.latestDate
+                            ? ` On ${formatShortCalendarDate(movieWatchedInfo.latestDate)}`
+                            : ''}
+                          . Saving On {formatShortCalendarDate(watchedDate)} Preserves Your Original Watch Date And Logs A Rewatch.
+                        </span>
+                      </div>
+                    )}
+
+                  {/* Hidden From Calendar Warning for TV Series */}
+                  {seriesIsHiddenFromCalendar && (
+                    <label className="rounded-2xl border-2 border-[#ffd13b]/55 bg-[#1d180a] p-3.5 flex items-start gap-3 text-xs text-[#ffe68a] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={unhideHiddenSeries}
+                        onChange={(e) => setUnhideHiddenSeries(e.target.checked)}
+                        className="mt-0.5 accent-[#ffd13b] w-4 h-4 shrink-0"
+                      />
+                      <span>
+                        This Series Is Currently Hidden From Calendar. Keep This Checked To Make Newly Selected Episodes Visible In Calendar And Its Right-Side List Immediately.
+                      </span>
+                    </label>
+                  )}
+
+                  {/* TV Series: Multi-Season Pill Strip + Bulk Controls + Episode Grid */}
                   {selectedTitle.media_type === 'tv' && (
                     <div className="space-y-4 min-w-0">
                       {seasonsLoading && (
@@ -1134,25 +1407,116 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
 
                       {!seasonsLoading && !seasonsError && seasons.length > 0 && (
                         <>
-                          {/* Season Toolbar */}
-                          <div className="rounded-2xl border-2 border-[#2a3e3a] bg-[#0e1716] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3.5 min-w-0">
-                            <div className="space-y-1.5 flex-1 min-w-0 sm:max-w-[260px]">
-                              <label
-                                htmlFor="manual-watch-season"
-                                className="block font-mono-num text-[11px] font-bold text-[#20e6d2]"
-                              >
-                                Select Season
-                              </label>
+                          {/* Interactive Multi-Season Progress Strip */}
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-mono-num text-[11px] font-bold text-[#20e6d2]">
+                                Select Seasons (Existing Progress Recognized Automatically)
+                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={selectingAllSeasons || seasonsLoading}
+                                  onClick={() => void handleSelectAllSeasons()}
+                                  className="btn-3d btn-3d-lime h-8 px-3 text-[10.5px]"
+                                >
+                                  <Layers size={13} strokeWidth={2.6} />
+                                  {selectingAllSeasons ? 'Loading All Seasons...' : 'Select All Seasons'}
+                                </button>
+                                {validSelectedEpKeys.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={handleClearSelection}
+                                    className="btn-3d btn-3d-surface h-8 px-3 text-[10.5px]"
+                                  >
+                                    Clear Selection
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 overflow-x-auto clean-scroll pb-1">
+                              {seasons.map((season) => {
+                                const isActive = activeSeasonNum === season.season_number;
+                                const prog = seasonProgressMap.get(season.season_number) || {
+                                  watchedCount: 0,
+                                  newlySelectedCount: 0,
+                                };
+                                const totalCnt = season.episode_count || 0;
+                                const isSeasonDone = totalCnt > 0 && prog.watchedCount >= totalCnt;
+                                const isPartial = prog.watchedCount > 0 && prog.watchedCount < totalCnt;
+
+                                return (
+                                  <button
+                                    key={season.id}
+                                    type="button"
+                                    onClick={() => setActiveSeasonNum(season.season_number)}
+                                    className="relative shrink-0 inline-flex items-center gap-2 h-10 px-3.5 rounded-xl border-2 font-display font-bold text-xs whitespace-nowrap transition-colors cursor-pointer"
+                                    style={{
+                                      backgroundColor: isActive
+                                        ? '#20e6d2'
+                                        : isSeasonDone
+                                          ? 'rgba(200, 255, 46, 0.14)'
+                                          : isPartial
+                                            ? 'rgba(255, 209, 59, 0.12)'
+                                            : '#0e1716',
+                                      borderColor: isActive
+                                        ? '#0c0f0e'
+                                        : isSeasonDone
+                                          ? '#c8ff2e'
+                                          : isPartial
+                                            ? '#ffd13b'
+                                            : '#2f4540',
+                                      color: isActive ? '#0c0f0e' : '#f6f2e8',
+                                      boxShadow: isActive
+                                        ? '0 3px 0 0 #008275'
+                                        : '0 3px 0 0 #070a09',
+                                    }}
+                                  >
+                                    <span>
+                                      {season.season_number > 0
+                                        ? `Season ${season.season_number}`
+                                        : 'Specials'}
+                                    </span>
+                                    <span
+                                      className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded-md inline-flex items-center gap-0.5"
+                                      style={{
+                                        backgroundColor: isActive
+                                          ? 'rgba(12,15,14,0.2)'
+                                          : isSeasonDone
+                                            ? '#c8ff2e'
+                                            : isPartial
+                                              ? '#ffd13b'
+                                              : '#1a2826',
+                                        color:
+                                          isActive || isSeasonDone || isPartial
+                                            ? '#0c0f0e'
+                                            : '#b5c8c0',
+                                      }}
+                                    >
+                                      {isSeasonDone && <Check size={10} strokeWidth={3} />}
+                                      {prog.watchedCount}/{totalCnt}
+                                    </span>
+                                    {prog.newlySelectedCount > 0 && (
+                                      <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#0c0f0e] text-[#20e6d2] border border-[#20e6d2]/60">
+                                        +{prog.newlySelectedCount}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Active Season Toolbar */}
+                          <div className="rounded-2xl border-2 border-[#2a3e3a] bg-[#0e1716] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
                               <div className="relative">
                                 <select
-                                  id="manual-watch-season"
-                                  value={selectedSeasonNum ?? ''}
-                                  onChange={(e) => {
-                                    setSelectedSeasonNum(Number(e.target.value));
-                                    setSelectedEpNumbers(new Set());
-                                    setSubmitError(null);
-                                  }}
-                                  className="input-3d !py-2.5 !pr-9 text-xs font-semibold appearance-none cursor-pointer [color-scheme:dark]"
+                                  aria-label="Jump To Season"
+                                  value={activeSeasonNum ?? ''}
+                                  onChange={(e) => setActiveSeasonNum(Number(e.target.value))}
+                                  className="input-3d !py-2 !pl-3 !pr-8 text-xs font-semibold appearance-none cursor-pointer [color-scheme:dark] !w-auto"
                                 >
                                   {seasons.map((s) => (
                                     <option key={s.id} value={s.season_number}>
@@ -1167,37 +1531,47 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                                   ))}
                                 </select>
                                 <ChevronDown
-                                  size={15}
-                                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#20e6d2]"
+                                  size={14}
+                                  className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#20e6d2]"
                                 />
                               </div>
+
+                              <span className="font-mono-num text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-[#20e6d2]/45 bg-[#0f1f1e] text-[#20e6d2]">
+                                {validSelectedEpKeys.length} New Selected
+                              </span>
                             </div>
 
-                            {/* Selection Summary & Bulk Controls */}
-                            <div className="flex flex-wrap items-center gap-2 min-w-0">
-                              <span className="font-mono-num text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-[#20e6d2]/45 bg-[#0f1f1e] text-[#20e6d2]">
-                                {selectedEpisodesList.length} Of {selectableEpisodes.length} Selected
-                              </span>
-                              <button
-                                type="button"
-                                disabled={episodesLoading || selectableEpisodes.length === 0}
-                                onClick={handleSelectAllSeason}
-                                className="btn-3d btn-3d-aqua h-9 px-3 text-[11px]"
-                              >
-                                <CheckCheck size={14} strokeWidth={2.6} />
-                                {allSeasonSelected ? 'Deselect All' : 'Select All Season'}
-                              </button>
-                              {selectedEpisodesList.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={handleClearEpisodes}
-                                  className="btn-3d btn-3d-surface h-9 px-3 text-[11px]"
-                                >
-                                  Clear Selection
-                                </button>
-                              )}
-                            </div>
+                            <button
+                              type="button"
+                              disabled={
+                                episodesLoading || activeUnwatchedEpisodes.length === 0
+                              }
+                              onClick={handleToggleActiveSeason}
+                              className="btn-3d btn-3d-aqua h-9 px-3.5 text-[11px] shrink-0"
+                            >
+                              <CheckCheck size={14} strokeWidth={2.6} />
+                              {activeUnwatchedEpisodes.length === 0
+                                ? `${activeSeasonLabel} Complete`
+                                : activeSeasonAllUnwatchedSelected
+                                  ? `Deselect ${activeSeasonLabel}`
+                                  : `Select All ${activeSeasonLabel}`}
+                            </button>
                           </div>
+
+                          {/* Selected Seasons Summary Chips */}
+                          {selectedSeasonsSummary.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[10.5px]">
+                              <span className="text-[#9cb2aa] font-semibold">Pending Add:</span>
+                              {selectedSeasonsSummary.map((label) => (
+                                <span
+                                  key={label}
+                                  className="px-2 py-0.5 rounded-md border border-[#20e6d2]/45 bg-[#0f2120] text-[#20e6d2] font-bold"
+                                >
+                                  {label}
+                                </span>
+                              ))}
+                            </div>
+                          )}
 
                           {/* Episodes Grid */}
                           {episodesLoading ? (
@@ -1211,118 +1585,125 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                               No Episodes Listed On TMDB For This Season.
                             </div>
                           ) : (
-                            <div className="space-y-2.5">
-                              {alreadyLoggedEpNums.size > 0 && (
-                                <p className="text-[11px] text-[#ffd13b] font-medium">
-                                  {alreadyLoggedEpNums.size}{' '}
-                                  {alreadyLoggedEpNums.size === 1 ? 'Episode Is' : 'Episodes Are'}{' '}
-                                  Already Logged On {watchedDate}. Pick A Different Date To Log A Rewatch.
-                                </p>
-                              )}
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[320px] overflow-y-auto clean-scroll pr-1">
-                                {activeEpisodes.map((ep) => {
-                                  const isAlreadyLogged = alreadyLoggedEpNums.has(
-                                    ep.episode_number
-                                  );
-                                  const isChecked =
-                                    !isAlreadyLogged &&
-                                    selectedEpNumbers.has(ep.episode_number);
-                                  const still = getStillUrl(ep.still_path, 'w300');
-                                  const code = formatEpisodeCode(
-                                    selectedSeasonNum ?? 0,
-                                    ep.episode_number
-                                  );
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[300px] overflow-y-auto clean-scroll pr-1">
+                              {activeEpisodes.map((ep) => {
+                                const sNum = activeSeasonNum ?? 0;
+                                const k = epKey(sNum, ep.episode_number);
+                                const existingInfo = watchedEpInfoMap.get(k);
+                                const isAlreadyWatched = Boolean(existingInfo);
+                                const isSameDateLogged = Boolean(
+                                  existingInfo &&
+                                    /^\d{4}-\d{2}-\d{2}$/.test(watchedDate) &&
+                                    existingInfo.dates.has(watchedDate)
+                                );
+                                const isChecked = !isSameDateLogged && selectedEpKeys.has(k);
+                                const still = getStillUrl(ep.still_path, 'w300');
+                                const code = formatEpisodeCode(sNum, ep.episode_number);
 
-                                  return (
-                                    <button
-                                      key={ep.id}
-                                      type="button"
-                                      disabled={isAlreadyLogged}
-                                      onClick={() => toggleEpisode(ep.episode_number)}
-                                      aria-pressed={isChecked}
-                                      className={`w-full text-left rounded-2xl border-2 p-2.5 flex items-start gap-3 transition-all min-w-0 ${
-                                        isAlreadyLogged
-                                          ? 'border-[#253632] bg-[#0b1312] opacity-55 cursor-not-allowed'
-                                          : isChecked
-                                            ? 'border-[#20e6d2] bg-[#0e2020] cursor-pointer'
+                                return (
+                                  <button
+                                    key={ep.id}
+                                    type="button"
+                                    disabled={isSameDateLogged}
+                                    onClick={() => toggleEpisode(sNum, ep.episode_number)}
+                                    aria-pressed={isChecked || isAlreadyWatched}
+                                    className={`w-full text-left rounded-2xl border-2 p-2.5 flex items-start gap-3 transition-all min-w-0 ${
+                                      isSameDateLogged
+                                        ? 'border-[#334828] bg-[#10190f] opacity-75 cursor-not-allowed'
+                                        : isChecked
+                                          ? 'border-[#20e6d2] bg-[#0e2020] cursor-pointer'
+                                          : isAlreadyWatched
+                                            ? 'border-[#c8ff2e]/50 bg-[#111a0f] hover:border-[#c8ff2e] cursor-pointer'
                                             : 'border-[#2a3e3a] bg-[#0d1615] hover:border-[#4b6862] cursor-pointer'
-                                      }`}
+                                    }`}
+                                    style={{
+                                      boxShadow: isChecked
+                                        ? '0 3px 0 0 #008275'
+                                        : '0 3px 0 0 #070a09',
+                                    }}
+                                  >
+                                    {/* Checkbox */}
+                                    <span
+                                      aria-hidden="true"
+                                      className="shrink-0 mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center transition-colors"
                                       style={{
-                                        boxShadow: isChecked
-                                          ? '0 3px 0 0 #008275'
-                                          : '0 3px 0 0 #070a09',
+                                        backgroundColor: isChecked
+                                          ? '#20e6d2'
+                                          : isAlreadyWatched
+                                            ? '#c8ff2e'
+                                            : 'transparent',
+                                        borderColor:
+                                          isChecked || isAlreadyWatched ? '#0c0f0e' : '#56706a',
+                                        color: '#0c0f0e',
                                       }}
                                     >
-                                      {/* Checkbox */}
-                                      <span
-                                        aria-hidden="true"
-                                        className="shrink-0 mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center transition-colors"
-                                        style={{
-                                          backgroundColor: isChecked
-                                            ? '#20e6d2'
-                                            : isAlreadyLogged
-                                              ? '#1f2e2b'
-                                              : 'transparent',
-                                          borderColor: isChecked
-                                            ? '#0c0f0e'
-                                            : isAlreadyLogged
-                                              ? '#3a4f4a'
-                                              : '#56706a',
-                                          color: '#0c0f0e',
-                                        }}
-                                      >
-                                        {(isChecked || isAlreadyLogged) && (
-                                          <Check size={13} strokeWidth={3.2} />
-                                        )}
-                                      </span>
-
-                                      {/* Optional Compact Still Thumbnail */}
-                                      {still && (
-                                        <div className="hidden min-[440px]:block shrink-0 w-16 aspect-video rounded-lg overflow-hidden border border-[#0c0f0e] bg-[#131f1e]">
-                                          <img
-                                            src={still}
-                                            alt={code}
-                                            loading="lazy"
-                                            decoding="async"
-                                            className="w-full h-full object-cover"
-                                          />
-                                        </div>
+                                      {(isChecked || isAlreadyWatched) && (
+                                        <Check size={13} strokeWidth={3.2} />
                                       )}
+                                    </span>
 
-                                      {/* Episode Details */}
-                                      <div className="min-w-0 flex-1 space-y-1">
-                                        <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[10px]">
-                                          <span
-                                            className="ink-sharp font-bold px-1.5 py-0.5 rounded border border-[#0c0f0e]"
-                                            style={{
-                                              backgroundColor: isChecked
-                                                ? '#20e6d2'
-                                                : '#1a2826',
-                                              color: isChecked ? '#0c0f0e' : '#20e6d2',
-                                            }}
-                                          >
-                                            {code}
-                                          </span>
-                                          {ep.runtime ? (
-                                            <span className="inline-flex items-center gap-0.5 text-[#ffd13b] font-bold">
-                                              <Clock size={9} />
-                                              {ep.runtime} Min
-                                            </span>
-                                          ) : null}
-                                          {isAlreadyLogged && (
-                                            <span className="font-bold px-1.5 py-0.5 rounded bg-[#1e1a0e] border border-[#ffd13b]/40 text-[#ffd13b]">
-                                              Already Logged
-                                            </span>
-                                          )}
-                                        </div>
-                                        <p className="text-xs font-semibold text-[#f6f2e8] leading-snug break-words">
-                                          {ep.name || `Episode ${ep.episode_number}`}
-                                        </p>
+                                    {still && (
+                                      <div className="hidden min-[440px]:block shrink-0 w-16 aspect-video rounded-lg overflow-hidden border border-[#0c0f0e] bg-[#131f1e]">
+                                        <img
+                                          src={still}
+                                          alt={code}
+                                          loading="lazy"
+                                          decoding="async"
+                                          className="w-full h-full object-cover"
+                                        />
                                       </div>
-                                    </button>
-                                  );
-                                })}
-                              </div>
+                                    )}
+
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                      <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[10px]">
+                                        <span
+                                          className="ink-sharp font-bold px-1.5 py-0.5 rounded border border-[#0c0f0e]"
+                                          style={{
+                                            backgroundColor: isChecked
+                                              ? '#20e6d2'
+                                              : isAlreadyWatched
+                                                ? '#c8ff2e'
+                                                : '#1a2826',
+                                            color:
+                                              isChecked || isAlreadyWatched
+                                                ? '#0c0f0e'
+                                                : '#20e6d2',
+                                          }}
+                                        >
+                                          {code}
+                                        </span>
+                                        {ep.runtime ? (
+                                          <span className="inline-flex items-center gap-0.5 text-[#ffd13b] font-bold">
+                                            <Clock size={9} />
+                                            {ep.runtime} Min
+                                          </span>
+                                        ) : null}
+                                        {isSameDateLogged ? (
+                                          <span className="font-bold px-1.5 py-0.5 rounded bg-[#1d180a] border border-[#ffd13b]/45 text-[#ffd13b]">
+                                            Logged On Date
+                                          </span>
+                                        ) : isChecked && isAlreadyWatched ? (
+                                          <span className="font-bold px-1.5 py-0.5 rounded bg-[#0e2020] border border-[#20e6d2]/55 text-[#20e6d2]">
+                                            Rewatch Selected
+                                          </span>
+                                        ) : isAlreadyWatched ? (
+                                          <span className="font-bold px-1.5 py-0.5 rounded bg-[#152110] border border-[#c8ff2e]/45 text-[#c8ff2e]">
+                                            Watched
+                                            {existingInfo?.latestDate
+                                              ? ` · ${formatShortCalendarDate(
+                                                  existingInfo.latestDate
+                                                )}`
+                                              : ''}
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                      <p className="text-xs font-semibold text-[#f6f2e8] leading-snug break-words">
+                                        {ep.name || `Episode ${ep.episode_number}`}
+                                      </p>
+                                    </div>
+                                  </button>
+                                );
+                              })}
                             </div>
                           )}
                         </>
@@ -1344,12 +1725,12 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
               <div className="shrink-0 px-4 sm:px-6 py-4 border-t-2 border-[#223532] bg-[#080f0e] flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-[11px] font-medium text-[#95aba3] text-center sm:text-left">
                   {selectedTitle.media_type === 'tv'
-                    ? selectedEpisodesList.length > 0
-                      ? `Ready To Save ${selectedEpisodesList.length} ${
-                          selectedEpisodesList.length === 1 ? 'Episode' : 'Episodes'
-                        } For ${watchedDate}.`
-                      : 'Check One Or More Episodes Above To Continue.'
-                    : `Saves Directly To Calendar & History For ${watchedDate}.`}
+                    ? validSelectedEpKeys.length > 0
+                      ? `Ready To Add ${validSelectedEpKeys.length} ${
+                          validSelectedEpKeys.length === 1 ? 'Episode' : 'Episodes'
+                        } For ${formatShortCalendarDate(watchedDate)}.`
+                      : 'Already Watched Episodes Are Kept Intact. Select Unwatched Episodes To Add.'
+                    : `Saves To Calendar & Watchlists For ${formatShortCalendarDate(watchedDate)}.`}
                 </p>
 
                 <div className="flex items-center justify-end gap-2.5 shrink-0">
@@ -1366,12 +1747,10 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                     form="manual-watch-entry-form"
                     disabled={
                       saving ||
+                      selectingAllSeasons ||
                       (selectedTitle.media_type === 'movie'
-                        ? movieAlreadyLoggedOnDate
-                        : seasonsLoading ||
-                          episodesLoading ||
-                          selectedSeasonNum === null ||
-                          selectedEpisodesList.length === 0)
+                        ? movieWatchedInfo.sameDateLogged
+                        : seasonsLoading || validSelectedEpKeys.length === 0)
                     }
                     className={`btn-3d h-10 px-5 text-xs ${
                       isTvMode ? 'btn-3d-aqua' : 'btn-3d-lime'
