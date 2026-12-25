@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   BarChart3,
   CalendarDays,
-  CalendarOff,
   ChevronDown,
   Clapperboard,
   Clock,
@@ -31,7 +30,6 @@ import {
   MONTH_SHORT,
 } from '../../lib/dateTz';
 import { aggregateGenresFromMediaRecords } from '../../lib/genreRanking';
-import { PosterArtwork } from '../PosterArtwork';
 
 const MIN_YEAR = 2025;
 const MAX_YEAR = 2150;
@@ -41,6 +39,15 @@ const YEAR_OPTIONS: number[] = Array.from(
   (_, i) => MIN_YEAR + i
 );
 
+const GENRE_BAR_COLORS = [
+  'var(--accent-lime)',
+  'var(--accent-aqua)',
+  'var(--accent-gold)',
+  'var(--accent-tangerine)',
+  'var(--accent-coral)',
+  '#4DFF9E',
+];
+
 type MonthSelection = 'all' | number; // 'all' or 0..11
 
 type PeriodAvailability = 'has_activity' | 'no_activity' | 'not_visible';
@@ -48,7 +55,6 @@ type PeriodAvailability = 'has_activity' | 'no_activity' | 'not_visible';
 interface YearlyViewingReportProps {
   visibleEpisodes: EpisodeProgressRecord[];
   visibleMovies: MovieWatchLogRecord[];
-  hiddenCount: number;
 }
 
 function compareYm(y1: number, m1: number, y2: number, m2: number): number {
@@ -68,7 +74,6 @@ function parseYm(isoDate: string): { year: number; month: number } | null {
 export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
   visibleEpisodes,
   visibleMovies,
-  hiddenCount,
 }) => {
   const currentYm = useMemo(() => getCurrentIstYearMonth(), []);
   const defaultYear = Math.min(MAX_YEAR, Math.max(MIN_YEAR, currentYm.year));
@@ -79,8 +84,8 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
   const reportRef = useRef<HTMLElement>(null);
   const pendingScrollRef = useRef(false);
 
-  // Always start at the very top of the report when opening a month from Monthly breakdown,
-  // returning to All year, or switching year/month — guaranteed even when layout height shrinks.
+  // Always start at the very top of the report when opening a month from Monthly Breakdown,
+  // returning to All Year, or switching year/month — guaranteed even when layout height shrinks.
   const scrollReportToTop = useCallback(() => {
     const el = reportRef.current;
     if (!el) return;
@@ -97,7 +102,6 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
     if (!pendingScrollRef.current) return;
     pendingScrollRef.current = false;
     const raf = window.requestAnimationFrame(scrollReportToTop);
-    // Re-apply once AnimatePresence mode="wait" completes the swap
     const timer = window.setTimeout(scrollReportToTop, 200);
     return () => {
       window.cancelAnimationFrame(raf);
@@ -122,7 +126,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
   const [metadataMap, setMetadataMap] = useState<Record<string, TmdbDetailedMetadata>>({});
   const metaInFlightRef = useRef<Set<string>>(new Set());
 
-  // Determine earliest calendar-visible activity date for honest "Not visible" vs "No recorded activity"
+  // Determine earliest calendar-visible activity date for honest "Not Visible" vs "No Recorded Activity"
   const earliestYm = useMemo<{ year: number; month: number } | null>(() => {
     let earliest: { year: number; month: number } | null = null;
     const consider = (dateStr: string | null) => {
@@ -155,17 +159,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
       string,
       { key: string; tmdbId: number; mediaType: MediaType; title: string }
     >();
-    const seriesStatsMap = new Map<
-      number,
-      {
-        seriesId: number;
-        title: string;
-        posterPath: string | null;
-        episodesCount: number;
-        runtimeMinutes: number;
-        seasons: Set<number>;
-      }
-    >();
+    const seriesIds = new Set<number>();
     const activeDates = new Set<string>();
     let totalMinutes = 0;
 
@@ -186,6 +180,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
     for (const ep of eps) {
       if (ep.watched_on) activeDates.add(ep.watched_on.slice(0, 10));
       totalMinutes += ep.runtime_minutes || 0;
+      seriesIds.add(ep.series_tmdb_id);
       const key = `tv:${ep.series_tmdb_id}`;
       if (!uniqueTitlesMap.has(key)) {
         uniqueTitlesMap.set(key, {
@@ -195,27 +190,9 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
           title: ep.series_title,
         });
       }
-      const cur = seriesStatsMap.get(ep.series_tmdb_id);
-      if (cur) {
-        cur.episodesCount += 1;
-        cur.runtimeMinutes += ep.runtime_minutes || 0;
-        cur.seasons.add(ep.season_number);
-        if (!cur.posterPath && ep.series_poster_path) {
-          cur.posterPath = ep.series_poster_path;
-        }
-      } else {
-        seriesStatsMap.set(ep.series_tmdb_id, {
-          seriesId: ep.series_tmdb_id,
-          title: ep.series_title,
-          posterPath: ep.series_poster_path,
-          episodesCount: 1,
-          runtimeMinutes: ep.runtime_minutes || 0,
-          seasons: new Set([ep.season_number]),
-        });
-      }
     }
 
-    // 12-month breakdown for the selected year (shown in All year view)
+    // 12-month breakdown for the selected year (shown in All Year view)
     const months = Array.from({ length: 12 }, (_, mIdx) => ({
       monthIndex: mIdx,
       label: MONTH_NAMES[mIdx],
@@ -241,32 +218,28 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
       }
     }
 
-    const sortedSeries = Array.from(seriesStatsMap.values()).sort(
-      (a, b) =>
-        b.episodesCount - a.episodesCount ||
-        b.runtimeMinutes - a.runtimeMinutes ||
-        a.title.localeCompare(b.title)
+    const activeMonthsCount = months.filter((m) => m.total > 0).length;
+    const peakMonth = months.reduce(
+      (best, cur) => (cur.total > best.total ? cur : best),
+      months[0]
     );
-
     const uniqueMovies = new Set(movies.map((m) => m.tmdb_id)).size;
-    const uniqueSeries = seriesStatsMap.size;
-    const totalActivity = movies.length + eps.length;
 
     return {
       uniqueMovies,
-      uniqueSeries,
+      uniqueSeries: seriesIds.size,
       episodesWatched: eps.length,
-      totalActivity,
+      totalActivity: movies.length + eps.length,
       totalMinutes,
       activeDays: activeDates.size,
       uniqueTitles: Array.from(uniqueTitlesMap.values()),
-      sortedSeries,
-      mostWatchedSeries: sortedSeries[0] || null,
       months,
+      activeMonthsCount,
+      peakMonth: peakMonth && peakMonth.total > 0 ? peakMonth : null,
     };
   }, [visibleEpisodes, visibleMovies, selectedYear, selectedMonth, currentYm]);
 
-  // Exact availability state: Has activity vs No recorded activity vs Not visible
+  // Exact availability state: Has Activity vs No Recorded Activity vs Not Visible
   const availability = useMemo<PeriodAvailability>(() => {
     if (periodData.totalActivity > 0) return 'has_activity';
 
@@ -367,15 +340,13 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
 
   const peakMonthTotal = Math.max(1, ...periodData.months.map((m) => m.total));
 
-  // Clean 4-card overview (Total Activity and Seasons Completed intentionally removed)
   const statItems = [
     {
       label: 'Movies Watched',
       value: periodData.uniqueMovies,
       icon: Film,
       accent: '#c8ff2e',
-      rim: '#80b300',
-      glow: 'rgba(200, 255, 46, 0.42)',
+      rim: '#7ea800',
       sub: periodData.uniqueMovies === 1 ? '1 Unique Film' : `${periodData.uniqueMovies} Unique Films`,
     },
     {
@@ -384,7 +355,6 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
       icon: Clapperboard,
       accent: '#20e6d2',
       rim: '#009c8d',
-      glow: 'rgba(32, 230, 210, 0.42)',
       sub: periodData.uniqueSeries === 1 ? '1 Active Series' : `${periodData.uniqueSeries} Active Series`,
     },
     {
@@ -393,8 +363,7 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
       icon: Tv,
       accent: '#ffd13b',
       rim: '#b98900',
-      glow: 'rgba(255, 209, 59, 0.42)',
-      sub: 'Logged Episodes',
+      sub: periodData.episodesWatched === 1 ? '1 Logged Episode' : 'Logged Episodes',
     },
     {
       label: 'Watch Time',
@@ -402,119 +371,221 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
       icon: Clock,
       accent: '#ff7a4d',
       rim: '#b83208',
-      glow: 'rgba(255, 90, 38, 0.42)',
       sub: `${periodData.activeDays} Active ${periodData.activeDays === 1 ? 'Day' : 'Days'}`,
     },
   ];
+
+  const renderGenresPanel = (isFullWidth: boolean) => (
+    <div
+      className={`min-w-0 w-full overflow-hidden rounded-[22px] border-2 border-[#314541] bg-[#0a1211]/95 p-5 sm:p-6 flex flex-col gap-5 ${
+        isFullWidth ? '' : 'lg:col-span-5'
+      }`}
+      style={{ boxShadow: '0 6px 0 0 #070a09' }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#223532] pb-3.5 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className="shrink-0 w-8 h-8 rounded-xl border-2 border-[#0c0f0e] flex items-center justify-center"
+            style={{
+              backgroundColor: 'var(--accent-lime)',
+              color: '#0c0f0e',
+              boxShadow: '0 2px 0 0 #7ea800',
+            }}
+          >
+            <Tag size={14} strokeWidth={2.6} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] leading-tight">
+              Most Watched Genres
+            </h3>
+            <p className="text-[11px] text-[#92a8a0]">Ranked Highest To Lowest</p>
+          </div>
+        </div>
+        {topGenres.length > 0 && (
+          <span className="font-mono-num text-[10.5px] font-bold px-2.5 py-1 rounded-lg border border-[#314541] bg-[#101a19] text-[#c8ff2e] shrink-0">
+            Top {topGenres.length}
+          </span>
+        )}
+      </div>
+
+      {topGenres.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[#314541] bg-[#0d1615] p-6 text-center text-xs text-[#92a8a0] leading-relaxed">
+          Genre Rankings Populate Automatically From TMDB Metadata For Visible Titles.
+        </div>
+      ) : (
+        <div
+          className={`min-w-0 ${
+            isFullWidth
+              ? 'grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4'
+              : 'space-y-3.5'
+          }`}
+        >
+          {topGenres.map((genre, idx) => {
+            const color = GENRE_BAR_COLORS[idx % GENRE_BAR_COLORS.length];
+            const rankLabel = String(idx + 1).padStart(2, '0');
+            return (
+              <div key={genre.id} className="space-y-1.5 min-w-0 w-full">
+                <div className="flex items-center justify-between gap-2.5 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="shrink-0 font-mono-num text-[10px] font-bold w-6 h-5 rounded-md border border-[#0c0f0e] inline-flex items-center justify-center"
+                      style={{
+                        backgroundColor: idx === 0 ? color : '#14201e',
+                        color: idx === 0 ? '#0c0f0e' : color,
+                        borderColor: idx === 0 ? '#0c0f0e' : '#2f4540',
+                      }}
+                    >
+                      {rankLabel}
+                    </span>
+                    <span className="text-xs sm:text-sm font-semibold text-[#f6f2e8] truncate">
+                      {genre.name}
+                    </span>
+                  </div>
+                  <span
+                    className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#121c1a] border border-[#2a3f3a] shrink-0"
+                    style={{ color }}
+                  >
+                    {genre.count}
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-[#121c1b] border border-[#263834] overflow-hidden">
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${genre.percent}%` }}
+                    transition={{ duration: 0.38, delay: idx * 0.04, ease: 'easeOut' }}
+                    className="h-full rounded-full"
+                    style={{ backgroundColor: color }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <section
       ref={reportRef}
       aria-label="Yearly Viewing Report"
-      className="insights-cinema-bg scroll-mt-24 rounded-[28px] sm:rounded-[32px] border-2 border-[#ffd13b]/55 p-4 sm:p-7 space-y-6 min-w-0 w-full overflow-hidden"
+      className="relative insights-cinema-bg scroll-mt-24 rounded-[28px] sm:rounded-[32px] border-2 border-[#ffd13b]/50 p-5 sm:p-7 lg:p-8 space-y-6 min-w-0 w-full overflow-hidden"
     >
-      {/* Header & Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b-2 border-[#2f4540] pb-5 min-w-0">
+      {/* Subtle Top Gold Cinema Accent Rail */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-10 right-10 h-[3px] rounded-b-full bg-[#ffd13b]/80"
+      />
+
+      {/* Header & Period Selectors */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 border-b-2 border-[#2b3f3b] pb-5 min-w-0">
         <div className="flex items-start gap-3.5 min-w-0">
           <div
-            className="shrink-0 w-11 h-11 sm:w-12 sm:h-12 rounded-2xl border-2 border-[#0c0f0e] flex items-center justify-center"
+            className="shrink-0 w-12 h-12 sm:w-13 sm:h-13 rounded-2xl border-2 border-[#0c0f0e] flex items-center justify-center"
             style={{
               backgroundColor: 'var(--accent-gold)',
               color: '#0c0f0e',
-              boxShadow: '0 3px 0 0 #a37800, 0 0 18px -4px rgba(255, 209, 59, 0.45)',
+              boxShadow: '0 4px 0 0 #9f7500',
             }}
           >
-            <BarChart3 size={21} strokeWidth={2.6} />
+            <BarChart3 size={22} strokeWidth={2.6} />
           </div>
           <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <p className="text-xs font-semibold tracking-[0.01em] text-[#ffd13b]">
-                Yearly Viewing Report
-              </p>
-              {hiddenCount > 0 && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border border-[#ff5a26]/50 bg-[#22120e] text-[#ff9a73]">
-                  <CalendarOff size={11} />
-                  {hiddenCount} Hidden From Calendar
-                </span>
-              )}
-            </div>
-            <h2 className="font-display font-black text-xl sm:text-3xl text-[#f6f2e8] leading-tight break-words">
+            <p className="font-mono-num text-[11px] font-bold tracking-[0.04em] text-[#ffd13b]">
+              Yearly Viewing Report
+            </p>
+            <h2 className="font-display font-black text-2xl sm:text-3xl lg:text-[2.15rem] text-[#f6f2e8] leading-tight break-words">
               {periodLabel}
             </h2>
+            <p className="text-xs text-[#9cb2aa]">
+              {selectedMonth === 'all'
+                ? 'Overview Of Your Calendar-Visible Movies, Series, And Viewing Time.'
+                : `Detailed Breakdown Strictly For ${periodLabel}.`}
+            </p>
           </div>
         </div>
 
-        {/* Year (2025-2150) & Month Selectors */}
-        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 w-full lg:w-auto shrink-0">
-          <div className="relative min-w-0">
-            <label htmlFor="yearly-report-year" className="sr-only">
-              Select Year
-            </label>
-            <select
-              id="yearly-report-year"
-              value={selectedYear}
-              onChange={(e) => {
-                setSelectedYear(Number(e.target.value));
-                requestScrollToTop();
-              }}
-              className="input-3d !py-2 !pl-3 !pr-8 !text-xs font-mono-num font-bold appearance-none cursor-pointer w-full sm:w-[116px] [color-scheme:dark]"
+        {/* Labeled Year (2025-2150) & Month Controls */}
+        <div className="grid grid-cols-2 sm:flex sm:items-end gap-3 w-full lg:w-auto shrink-0">
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="yearly-report-year"
+              className="block font-mono-num text-[10px] font-bold text-[#ffd13b]"
             >
-              {YEAR_OPTIONS.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              size={14}
-              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#ffd13b]"
-            />
+              Year
+            </label>
+            <div className="relative">
+              <select
+                id="yearly-report-year"
+                value={selectedYear}
+                onChange={(e) => {
+                  setSelectedYear(Number(e.target.value));
+                  requestScrollToTop();
+                }}
+                className="input-3d !py-2.5 !pl-3.5 !pr-9 !text-xs font-mono-num font-bold appearance-none cursor-pointer w-full sm:w-[122px] [color-scheme:dark]"
+              >
+                {YEAR_OPTIONS.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={14}
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#ffd13b]"
+              />
+            </div>
           </div>
 
-          <div className="relative min-w-0">
-            <label htmlFor="yearly-report-month" className="sr-only">
-              Select Month
-            </label>
-            <select
-              id="yearly-report-month"
-              value={selectedMonth}
-              onChange={(e) => {
-                const val = e.target.value;
-                setSelectedMonth(val === 'all' ? 'all' : Number(val));
-                requestScrollToTop();
-              }}
-              className="input-3d !py-2 !pl-3 !pr-8 !text-xs font-medium appearance-none cursor-pointer w-full sm:w-[152px] [color-scheme:dark]"
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="yearly-report-month"
+              className="block font-mono-num text-[10px] font-bold text-[#20e6d2]"
             >
-              <option value="all">All Year</option>
-              {MONTH_NAMES.map((name, idx) => (
-                <option key={name} value={idx}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              size={14}
-              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#20e6d2]"
-            />
+              Month
+            </label>
+            <div className="relative">
+              <select
+                id="yearly-report-month"
+                value={selectedMonth}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedMonth(val === 'all' ? 'all' : Number(val));
+                  requestScrollToTop();
+                }}
+                className="input-3d !py-2.5 !pl-3.5 !pr-9 !text-xs font-semibold appearance-none cursor-pointer w-full sm:w-[158px] [color-scheme:dark]"
+              >
+                <option value="all">All Year</option>
+                {MONTH_NAMES.map((name, idx) => (
+                  <option key={name} value={idx}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={14}
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#20e6d2]"
+              />
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Quick return control when viewing a single month */}
+      {/* Return button when drilled into a single month */}
       {selectedMonth !== 'all' && (
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={handleBackToAllYear}
-            className="btn-3d btn-3d-surface h-8 px-3 text-xs font-medium"
+            className="btn-3d btn-3d-surface h-9 px-3.5 text-xs font-semibold"
           >
-            <ArrowLeft size={13} />
+            <ArrowLeft size={14} />
             Back To All Year ({selectedYear})
           </button>
         </div>
       )}
 
-      {/* Report Body with Smooth Transitions */}
+      {/* Animated Report Body */}
       <AnimatePresence mode="wait">
         <motion.div
           key={`${selectedYear}-${selectedMonth}-${availability}`}
@@ -525,14 +596,14 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
           className="space-y-5 min-w-0"
         >
           {availability === 'not_visible' ? (
-            <div className="rounded-2xl border-2 border-dashed border-[#465e58] bg-[#0b1211]/90 py-12 px-5 text-center space-y-3">
-              <div className="mx-auto w-12 h-12 rounded-2xl border-2 border-[#354a45] bg-[#111c1b] flex items-center justify-center text-[#ffd13b]">
-                <EyeOff size={22} />
+            <div className="rounded-[22px] border-2 border-dashed border-[#3b524d] bg-[#0a1211]/92 py-14 px-5 text-center space-y-3">
+              <div className="mx-auto w-13 h-13 rounded-2xl border-2 border-[#314541] bg-[#101a19] flex items-center justify-center text-[#ffd13b]">
+                <EyeOff size={23} />
               </div>
               <p className="font-display font-black text-2xl sm:text-3xl text-[#f6f2e8] tracking-tight">
                 Not Visible
               </p>
-              <p className="text-xs sm:text-sm text-[#b7c7c0] max-w-md mx-auto leading-relaxed">
+              <p className="text-xs sm:text-sm text-[#a6bbb3] max-w-md mx-auto leading-relaxed">
                 {selectedYear > currentYm.year ||
                 (selectedMonth !== 'all' &&
                   compareYm(selectedYear, selectedMonth, currentYm.year, currentYm.month) > 0)
@@ -541,264 +612,192 @@ export const YearlyViewingReport: React.FC<YearlyViewingReportProps> = ({
               </p>
             </div>
           ) : availability === 'no_activity' ? (
-            <div className="rounded-2xl border-2 border-[#2f4540] bg-[#0b1211]/90 py-10 px-5 text-center space-y-2.5">
-              <div className="mx-auto w-11 h-11 rounded-2xl border-2 border-[#2f4540] bg-[#111c1b] flex items-center justify-center text-[#20e6d2]">
-                <CalendarDays size={20} />
+            <div className="rounded-[22px] border-2 border-[#2b3f3b] bg-[#0a1211]/92 py-12 px-5 text-center space-y-3">
+              <div className="mx-auto w-12 h-12 rounded-2xl border-2 border-[#2b3f3b] bg-[#101a19] flex items-center justify-center text-[#20e6d2]">
+                <CalendarDays size={21} />
               </div>
-              <p className="font-display font-bold text-lg text-[#f6f2e8]">
+              <p className="font-display font-bold text-lg sm:text-xl text-[#f6f2e8]">
                 No Recorded Activity For {periodLabel}
               </p>
-              <p className="text-xs text-[#9fb2aa] max-w-md mx-auto">
+              <p className="text-xs text-[#9cb2aa] max-w-md mx-auto leading-relaxed">
                 This Period Falls Within Your Active Viewing Timeline, With No Visible Calendar Entries Logged.
               </p>
             </div>
           ) : (
             <>
-              {/* Clean Balanced 4-Card Information Section */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 min-w-0">
-                {statItems.map((stat) => {
+              {/* 4 Balanced KPI Stat Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 min-w-0">
+                {statItems.map((stat, idx) => {
                   const Icon = stat.icon;
                   return (
-                    <div
+                    <motion.div
                       key={stat.label}
-                      className="relative min-w-0 w-full overflow-hidden rounded-2xl border-2 bg-[#0b1211]/94 p-4 sm:p-5 flex flex-col justify-between gap-4"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.2, delay: idx * 0.03 }}
+                      className="relative min-w-0 w-full overflow-hidden rounded-[22px] border-2 bg-[#0a1211]/95 p-4 sm:p-5 flex flex-col justify-between gap-4"
                       style={{
                         borderColor: `${stat.accent}66`,
-                        boxShadow: `0 1px 0 rgba(255,255,255,0.08) inset, 0 5px 0 0 #070a09`,
+                        boxShadow: '0 6px 0 0 #070a09',
                       }}
                     >
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 h-[3px] w-16 rounded-b-full"
+                        className="pointer-events-none absolute top-0 left-5 right-5 h-[3px] rounded-b-full"
                         style={{ backgroundColor: stat.accent }}
                       />
 
-                      <div className="flex items-start justify-between gap-2 min-w-0">
-                        <span className="text-xs font-semibold text-[#dce6e1] leading-snug break-words">
+                      <div className="flex items-start justify-between gap-2 min-w-0 pt-0.5">
+                        <span className="text-xs font-semibold text-[#e2ece7] leading-snug break-words">
                           {stat.label}
                         </span>
                         <span
-                          className="shrink-0 w-8 h-8 rounded-xl border-2 border-[#0c0f0e] flex items-center justify-center"
+                          className="shrink-0 w-9 h-9 rounded-xl border-2 border-[#0c0f0e] flex items-center justify-center"
                           style={{
                             backgroundColor: stat.accent,
                             color: '#0c0f0e',
-                            boxShadow: `0 2px 0 0 ${stat.rim}`,
+                            boxShadow: `0 2.5px 0 0 ${stat.rim}`,
                           }}
                         >
-                          <Icon size={15} strokeWidth={2.6} />
+                          <Icon size={16} strokeWidth={2.6} />
                         </span>
                       </div>
 
                       <div className="space-y-1 min-w-0">
                         <p
-                          className="font-display font-black text-2xl sm:text-3xl leading-none truncate"
-                          style={{
-                            color: stat.accent,
-                            textShadow: `0 2px 10px rgba(0,0,0,0.9), 0 0 18px ${stat.glow}`,
-                          }}
+                          className="font-display font-black text-3xl sm:text-[2.15rem] leading-none tracking-[-0.03em] truncate"
+                          style={{ color: stat.accent }}
                         >
                           {stat.value}
                         </p>
-                        <p className="text-[11px] font-medium text-[#9eb2aa] truncate">
+                        <p className="text-[11px] font-medium text-[#95aba3] truncate">
                           {stat.sub}
                         </p>
                       </div>
-                    </div>
+                    </motion.div>
                   );
                 })}
               </div>
 
-              {/* Lower Dashboard Row: Most Watched Series + Most Watched Genres */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-w-0">
-                {/* Most Watched Series */}
-                <div className="min-w-0 w-full overflow-hidden lg:col-span-5 rounded-2xl border-2 border-[#20e6d2]/45 bg-[#0b1414]/94 p-4 sm:p-5 flex flex-col gap-3.5">
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Tv size={16} className="text-[#20e6d2] shrink-0" />
-                      <h3 className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] truncate">
-                        Most Watched Series
-                      </h3>
-                    </div>
-                    <span className="text-[11px] font-medium text-[#98aba2] shrink-0">
-                      Calendar Only
-                    </span>
-                  </div>
-
-                  {periodData.mostWatchedSeries ? (
-                    <div className="flex items-center gap-3.5 min-w-0 rounded-xl border border-[#2a403d] bg-[#0e1a1a] p-3 overflow-hidden">
-                      <div className="shrink-0 w-14 sm:w-16 aspect-[2/3] rounded-lg overflow-hidden border-2 border-[#0c0f0e]">
-                        <PosterArtwork
-                          posterPath={periodData.mostWatchedSeries.posterPath}
-                          title={periodData.mostWatchedSeries.title}
-                          mediaType="tv"
-                          size="w185"
-                          className="w-full h-full"
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <p className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] leading-snug break-words line-clamp-2">
-                          {periodData.mostWatchedSeries.title}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2 font-mono-num text-[11px]">
-                          <span className="px-2 py-0.5 rounded-md border border-[#0c0f0e] bg-[#20e6d2] text-[#0c0f0e] font-bold ink-sharp">
-                            {periodData.mostWatchedSeries.episodesCount}{' '}
-                            {periodData.mostWatchedSeries.episodesCount === 1
-                              ? 'Episode'
-                              : 'Episodes'}
-                          </span>
-                          <span className="text-[#ffd13b] font-bold">
-                            {formatDurationCompact(
-                              periodData.mostWatchedSeries.runtimeMinutes
-                            )}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-[#9eb2aa]">
-                          {periodData.mostWatchedSeries.seasons.size}{' '}
-                          {periodData.mostWatchedSeries.seasons.size === 1
-                            ? 'Season'
-                            : 'Seasons'}{' '}
-                          Watched In Period
+              {/* Main Visual Grid: All Year pairs Monthly Breakdown + Genres; Single Month uses clean full-width Genres */}
+              {selectedMonth === 'all' ? (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 min-w-0">
+                  {/* Monthly Breakdown Chart */}
+                  <div
+                    className="min-w-0 w-full overflow-hidden lg:col-span-7 rounded-[22px] border-2 border-[#314541] bg-[#0a1211]/95 p-5 sm:p-6 flex flex-col justify-between gap-5"
+                    style={{ boxShadow: '0 6px 0 0 #070a09' }}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#223532] pb-3.5 min-w-0">
+                      <div className="space-y-0.5 min-w-0">
+                        <h3 className="font-display font-bold text-sm sm:text-base text-[#f6f2e8]">
+                          Monthly Breakdown · {selectedYear}
+                        </h3>
+                        <p className="text-[11px] text-[#92a8a0]">
+                          Click Any Month To Open Its Detailed Report
                         </p>
                       </div>
+                      <div className="flex items-center gap-3 text-[11px] font-semibold shrink-0">
+                        <span className="inline-flex items-center gap-1.5 text-[#c8ff2e]">
+                          <span className="w-2.5 h-2.5 rounded-[3px] bg-[#c8ff2e]" />
+                          Movies
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-[#20e6d2]">
+                          <span className="w-2.5 h-2.5 rounded-[3px] bg-[#20e6d2]" />
+                          Episodes
+                        </span>
+                      </div>
                     </div>
-                  ) : (
-                    <div className="rounded-xl border border-dashed border-[#2f4540] p-6 text-center text-xs text-[#98aba2]">
-                      No Visible Series Episodes Logged In {periodLabel}.
-                    </div>
-                  )}
 
-                  {periodData.sortedSeries.length > 1 && (
-                    <div className="space-y-1.5 pt-1.5 border-t border-[#243835] min-w-0">
-                      {periodData.sortedSeries.slice(1, 4).map((s) => (
-                        <div
-                          key={s.seriesId}
-                          className="flex items-center justify-between gap-2 text-xs min-w-0"
-                        >
-                          <span className="text-[#d6e2dc] truncate min-w-0">{s.title}</span>
-                          <span className="font-mono-num text-[11px] font-bold text-[#20e6d2] shrink-0">
-                            {s.episodesCount} Ep
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Most Watched Genres (Strictly Numerical Descending) */}
-                <div className="min-w-0 w-full overflow-hidden lg:col-span-7 rounded-2xl border-2 border-[#c8ff2e]/40 bg-[#0b1311]/94 p-4 sm:p-5 flex flex-col gap-3.5">
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Tag size={16} className="text-[#c8ff2e] shrink-0" />
-                      <h3 className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] truncate">
-                        Most Watched Genres
-                      </h3>
-                    </div>
-                    <span className="text-[11px] font-medium text-[#98aba2] shrink-0">
-                      Highest Count First
-                    </span>
-                  </div>
-
-                  {topGenres.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[#2f4540] p-6 text-center text-xs text-[#98aba2]">
-                      Genre Counts Populate Automatically From TMDB Metadata For Visible Titles.
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5 min-w-0">
-                      {topGenres.map((genre, idx) => {
-                        const colors = [
-                          'var(--accent-lime)',
-                          'var(--accent-aqua)',
-                          'var(--accent-gold)',
-                          'var(--accent-tangerine)',
-                          'var(--accent-coral)',
-                          '#4DFF9E',
-                        ];
-                        const color = colors[idx % colors.length];
+                    <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 sm:gap-2.5 pt-1 items-end min-w-0">
+                      {periodData.months.map((m) => {
+                        const isPeak =
+                          periodData.peakMonth &&
+                          periodData.peakMonth.monthIndex === m.monthIndex;
                         return (
-                          <div key={genre.id} className="space-y-1 min-w-0 w-full">
-                            <div className="flex items-center justify-between gap-2 text-xs min-w-0">
-                              <span className="font-semibold text-[#f6f2e8] truncate min-w-0">
-                                {idx + 1}. {genre.name}
-                              </span>
-                              <span className="font-mono-num text-[#cdd8d1] font-bold shrink-0">
-                                {genre.count}
-                              </span>
+                          <button
+                            key={m.monthIndex}
+                            type="button"
+                            onClick={() => handleOpenMonth(m.monthIndex)}
+                            title={`${m.label} ${selectedYear}: ${m.movies} Movies, ${m.episodes} Episodes`}
+                            className="flex flex-col items-center gap-1.5 group cursor-pointer min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd13b] rounded-lg"
+                          >
+                            <span
+                              className={`font-mono-num text-[10px] font-bold h-4 leading-none flex items-center ${
+                                isPeak
+                                  ? 'text-[#ffd13b]'
+                                  : m.total > 0
+                                    ? 'text-[#d9e5df]'
+                                    : 'text-[#627a73]'
+                              }`}
+                            >
+                              {m.total > 0 ? m.total : m.isFuture ? '—' : '0'}
+                            </span>
+                            <div
+                              className={`w-full h-28 sm:h-32 rounded-xl border transition-all flex flex-col justify-end overflow-hidden p-[3px] ${
+                                isPeak
+                                  ? 'bg-[#151d17] border-[#ffd13b]/80'
+                                  : 'bg-[#111b1a] border-[#263a36] group-hover:border-[#ffd13b]/80 group-hover:-translate-y-0.5'
+                              }`}
+                            >
+                              {m.episodes > 0 && (
+                                <div
+                                  className="w-full rounded-t-[5px]"
+                                  style={{
+                                    height: `${(m.episodes / peakMonthTotal) * 100}%`,
+                                    backgroundColor: 'var(--accent-aqua)',
+                                  }}
+                                />
+                              )}
+                              {m.movies > 0 && (
+                                <div
+                                  className={`w-full ${
+                                    m.episodes > 0 ? 'rounded-b-[5px]' : 'rounded-[5px]'
+                                  }`}
+                                  style={{
+                                    height: `${(m.movies / peakMonthTotal) * 100}%`,
+                                    backgroundColor: 'var(--accent-lime)',
+                                  }}
+                                />
+                              )}
                             </div>
-                            <div className="h-2.5 w-full rounded-full bg-[#131e1d] border border-[#2a3c38] overflow-hidden">
-                              <motion.div
-                                initial={{ width: 0 }}
-                                animate={{ width: `${genre.percent}%` }}
-                                transition={{ duration: 0.35, delay: idx * 0.04 }}
-                                className="h-full rounded-full"
-                                style={{ backgroundColor: color }}
-                              />
-                            </div>
-                          </div>
+                            <span
+                              className={`text-[10.5px] font-semibold transition-colors ${
+                                isPeak
+                                  ? 'text-[#ffd13b]'
+                                  : 'text-[#9ab0a8] group-hover:text-[#f6f2e8]'
+                              }`}
+                            >
+                              {m.shortLabel}
+                            </span>
+                          </button>
                         );
                       })}
                     </div>
-                  )}
-                </div>
-              </div>
 
-              {/* 12-Month Breakdown Chart (All Year Mode) */}
-              {selectedMonth === 'all' && (
-                <div className="rounded-2xl border-2 border-[#2f4540] bg-[#0b1211]/94 p-4 sm:p-5 space-y-3.5 min-w-0 w-full overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                    <h3 className="font-display font-bold text-sm sm:text-base text-[#f6f2e8]">
-                      Monthly Breakdown · {selectedYear}
-                    </h3>
-                    <div className="flex items-center gap-3 text-[11px] font-medium">
-                      <span className="inline-flex items-center gap-1.5 text-[#c8ff2e]">
-                        <span className="w-2.5 h-2.5 rounded-sm bg-[#c8ff2e]" />
-                        Movies
+                    {/* Subtle Summary Footer Row */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#223532] text-[11px] font-mono-num">
+                      <span className="text-[#9cb2aa]">
+                        Active Months:{' '}
+                        <strong className="text-[#f6f2e8]">
+                          {periodData.activeMonthsCount} / 12
+                        </strong>
                       </span>
-                      <span className="inline-flex items-center gap-1.5 text-[#20e6d2]">
-                        <span className="w-2.5 h-2.5 rounded-sm bg-[#20e6d2]" />
-                        Episodes
-                      </span>
+                      {periodData.peakMonth && (
+                        <span className="text-[#9cb2aa]">
+                          Peak:{' '}
+                          <strong className="text-[#ffd13b]">
+                            {periodData.peakMonth.label} ({periodData.peakMonth.total})
+                          </strong>
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 pt-1 items-end min-w-0">
-                    {periodData.months.map((m) => (
-                      <button
-                        key={m.monthIndex}
-                        type="button"
-                        onClick={() => handleOpenMonth(m.monthIndex)}
-                        title={`${m.label} ${selectedYear}: ${m.movies} Movies, ${m.episodes} Episodes`}
-                        className="flex flex-col items-center gap-1.5 group cursor-pointer min-w-0"
-                      >
-                        <span className="font-mono-num text-[10px] font-bold text-[#ffd13b] h-3.5 leading-none">
-                          {m.total > 0 ? m.total : m.isFuture ? '—' : '0'}
-                        </span>
-                        <div className="w-full h-24 rounded-lg bg-[#121c1b] border border-[#2a3c38] group-hover:border-[#ffd13b] transition-colors flex flex-col justify-end overflow-hidden p-[2px]">
-                          {m.episodes > 0 && (
-                            <div
-                              className="w-full rounded-t-sm"
-                              style={{
-                                height: `${(m.episodes / peakMonthTotal) * 100}%`,
-                                backgroundColor: 'var(--accent-aqua)',
-                              }}
-                            />
-                          )}
-                          {m.movies > 0 && (
-                            <div
-                              className="w-full rounded-b-sm"
-                              style={{
-                                height: `${(m.movies / peakMonthTotal) * 100}%`,
-                                backgroundColor: 'var(--accent-lime)',
-                              }}
-                            />
-                          )}
-                        </div>
-                        <span className="text-[10.5px] font-medium text-[#a9bbb3] group-hover:text-[#f6f2e8] transition-colors">
-                          {m.shortLabel}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                  {/* Most Watched Genres Side Card */}
+                  {renderGenresPanel(false)}
                 </div>
+              ) : (
+                renderGenresPanel(true)
               )}
             </>
           )}

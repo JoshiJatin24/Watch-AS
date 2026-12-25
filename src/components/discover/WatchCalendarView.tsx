@@ -48,6 +48,7 @@ interface CalendarActivityItem {
   tmdbId: number;
   seasonNumber?: number;
   episodeNumber?: number;
+  episodeCode?: string;
   episodeName?: string;
 }
 
@@ -113,7 +114,7 @@ export const WatchCalendarView: React.FC = () => {
 
   // Calendar-visible raw records (shared by YearlyViewingReport + Monthly Calendar Grid + List View)
   // Coexists cleanly with strictly separate manual_watch_entries records.
-  const { visibleEpisodes, visibleMovies, hiddenCount } = useMemo(() => {
+  const { visibleEpisodes, visibleMovies } = useMemo(() => {
     const playlistEps = episodes.filter(
       (ep) =>
         ep.watched &&
@@ -174,35 +175,9 @@ export const WatchCalendarView: React.FC = () => {
       }
     }
 
-    const hiddenKeys = new Set<string>();
-    for (const log of mediaLogs) {
-      if (
-        log.exclude_from_calendar &&
-        ((log.media_type === 'tv' && playlistSeriesIds.has(log.tmdb_id)) ||
-          (log.media_type === 'movie' && playlistWatchedKeys.has(`movie:${log.tmdb_id}`)))
-      ) {
-        hiddenKeys.add(`${log.media_type}:${log.tmdb_id}`);
-      }
-    }
-    for (const ep of episodes) {
-      if (
-        ep.watched &&
-        playlistSeriesIds.has(ep.series_tmdb_id) &&
-        ep.exclude_from_calendar
-      ) {
-        hiddenKeys.add(`ep:${ep.id}`);
-      }
-    }
-    for (const m of manualEntries) {
-      if (m.exclude_from_calendar) {
-        hiddenKeys.add(`manual:${m.id}`);
-      }
-    }
-
     return {
       visibleEpisodes: [...playlistEps, ...manualVisibleEps],
       visibleMovies: [...playlistMovies, ...manualVisibleMovies],
-      hiddenCount: hiddenKeys.size,
     };
   }, [episodes, mediaLogs, manualEntries, hiddenSeriesIds, hiddenMovieIds, playlistWatchedKeys, playlistSeriesIds]);
 
@@ -223,7 +198,7 @@ export const WatchCalendarView: React.FC = () => {
         kind: 'episode',
         date: ep.watched_on.slice(0, 10),
         title: ep.series_title,
-        subtitle: `${code} – ${epName}`,
+        subtitle: epName,
         displayLine: `${ep.series_title} – ${code} – ${epName}`,
         posterPath: ep.series_poster_path,
         stillPath: ep.still_path,
@@ -231,6 +206,7 @@ export const WatchCalendarView: React.FC = () => {
         tmdbId: ep.series_tmdb_id,
         seasonNumber: ep.season_number,
         episodeNumber: ep.episode_number,
+        episodeCode: code,
         episodeName: epName,
       });
     }
@@ -439,24 +415,35 @@ export const WatchCalendarView: React.FC = () => {
     }
   };
 
-  const renderActivityCard = (item: CalendarActivityItem) => {
+  // Dedicated stacked card for the narrow right-side Selected Date panel.
+  // Eliminates all horizontal squeezing and overlapping for long movie/series/episode names.
+  const renderDayPanelCard = (item: CalendarActivityItem) => {
     const isEp = item.kind === 'episode';
     const thumb = isEp ? getStillUrl(item.stillPath, 'w300') : null;
     const busy = busyId === item.id;
+    const accent = isEp ? 'var(--accent-aqua)' : 'var(--accent-lime)';
+    const borderTint = isEp ? 'rgba(32, 230, 210, 0.42)' : 'rgba(200, 255, 46, 0.42)';
 
     return (
-      <div
+      <article
         key={item.id}
-        className="rounded-2xl border-2 p-3 flex flex-col sm:flex-row sm:items-center gap-3.5 transition-colors"
+        className="relative w-full min-w-0 overflow-hidden rounded-2xl border-2 bg-[#0b1312] p-3.5 space-y-3 transition-colors"
         style={{
-          backgroundColor: 'rgba(13, 21, 20, 0.94)',
-          borderColor: isEp ? 'rgba(32, 230, 210, 0.45)' : 'rgba(200, 255, 46, 0.45)',
+          borderColor: borderTint,
           boxShadow: '0 4px 0 0 #070a09',
         }}
       >
-        <div className="flex items-center gap-3.5 flex-1 min-w-0">
+        {/* Left Color Accent Rail */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-3 bottom-3 w-[3px] rounded-r-full"
+          style={{ backgroundColor: accent }}
+        />
+
+        {/* Top Row: Media Thumbnail + Wrapping Title & Episode Info */}
+        <div className="flex items-start gap-3 min-w-0 pl-1">
           {isEp && thumb ? (
-            <div className="shrink-0 w-24 aspect-video rounded-xl overflow-hidden border-2 border-[#0c0f0e]">
+            <div className="shrink-0 w-20 aspect-video rounded-xl overflow-hidden border-2 border-[#0c0f0e] bg-[#13201e] mt-0.5">
               <img
                 src={thumb}
                 alt={item.displayLine}
@@ -466,7 +453,7 @@ export const WatchCalendarView: React.FC = () => {
               />
             </div>
           ) : (
-            <div className="shrink-0 w-12 aspect-[2/3] rounded-xl overflow-hidden border-2 border-[#0c0f0e]">
+            <div className="shrink-0 w-12 aspect-[2/3] rounded-xl overflow-hidden border-2 border-[#0c0f0e] bg-[#13201e]">
               <PosterArtwork
                 posterPath={item.posterPath}
                 title={item.title}
@@ -477,20 +464,153 @@ export const WatchCalendarView: React.FC = () => {
             </div>
           )}
 
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center gap-2 font-mono-num text-[10px]">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[10px]">
               <span
-                className="ink-sharp font-bold px-2 py-0.5 rounded-md border border-[#0c0f0e] inline-flex items-center gap-1"
+                className="ink-sharp font-bold px-1.5 py-0.5 rounded-md border border-[#0c0f0e] inline-flex items-center gap-1"
                 style={{
-                  backgroundColor: isEp ? 'var(--accent-aqua)' : 'var(--accent-lime)',
+                  backgroundColor: accent,
                   color: '#0c0f0e',
                 }}
               >
                 {isEp ? <Tv size={10} strokeWidth={2.8} /> : <Film size={10} strokeWidth={2.8} />}
                 {isEp ? 'Episode' : 'Movie'}
               </span>
+              {isEp && item.episodeCode && (
+                <span className="font-bold px-1.5 py-0.5 rounded-md border border-[#20e6d2]/45 bg-[#0e2020] text-[#20e6d2]">
+                  {item.episodeCode}
+                </span>
+              )}
               {item.runtimeMinutes ? (
                 <span className="inline-flex items-center gap-1 text-[#ffd13b] font-bold">
+                  <Clock size={10} />
+                  {item.runtimeMinutes} Min
+                </span>
+              ) : null}
+              {item.source === 'manual' && (
+                <span className="font-bold px-1.5 py-0.5 rounded-md border border-[#ffd13b]/45 bg-[#1b1709] text-[#ffd13b]">
+                  Manual
+                </span>
+              )}
+            </div>
+
+            <p className="font-display font-bold text-sm text-[#f6f2e8] leading-snug break-words">
+              {item.title}
+            </p>
+            {isEp && (
+              <p className="text-xs text-[#b7cbc3] leading-snug break-words">
+                {item.subtitle}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Dedicated Bottom Action Strip (Never competes for horizontal space with text) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#1e302d] pl-1">
+          <input
+            type="date"
+            disabled={busy}
+            value={item.date}
+            onChange={(e) => void handleDateEdit(item, e.target.value)}
+            aria-label={`Change Watched Date For ${item.displayLine}`}
+            className="input-3d !py-1.5 !px-2.5 !w-auto flex-1 min-w-[130px] max-w-[175px] font-mono-num text-[10.5px] [color-scheme:dark]"
+          />
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleHideFromCalendar(item)}
+              title="Exclude From Calendar (Keeps History & Stats)"
+              className="btn-3d btn-3d-surface h-8 px-2.5 text-[10.5px] hover:!border-[#ff5a26] hover:!text-[#ff9b75]"
+            >
+              <CalendarOff size={12} />
+              Hide
+            </button>
+            {item.source === 'manual' && item.manualEntryId && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setManualToDelete(item)}
+                aria-label={`Delete Manual Entry ${item.displayLine}`}
+                title="Delete Manual Entry"
+                className="btn-3d btn-3d-surface h-8 w-8 !p-0 hover:!border-[#e63946] hover:!text-[#ff6b7a]"
+              >
+                <Trash2 size={12} />
+              </button>
+            )}
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  // Dedicated editorial timeline card for the full-width Chronological List View.
+  const renderListViewCard = (item: CalendarActivityItem) => {
+    const isEp = item.kind === 'episode';
+    const thumb = isEp ? getStillUrl(item.stillPath, 'w300') : null;
+    const busy = busyId === item.id;
+    const accent = isEp ? 'var(--accent-aqua)' : 'var(--accent-lime)';
+    const borderTint = isEp ? 'rgba(32, 230, 210, 0.38)' : 'rgba(200, 255, 46, 0.38)';
+
+    return (
+      <article
+        key={item.id}
+        className="group relative w-full min-w-0 overflow-hidden rounded-[20px] border-2 bg-[#0b1312] hover:bg-[#0e1817] p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center gap-4 transition-colors"
+        style={{
+          borderColor: borderTint,
+          boxShadow: '0 4px 0 0 #070a09',
+        }}
+      >
+        {/* Left Color Accent Rail */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-3 bottom-3 w-[4px] rounded-r-full"
+          style={{ backgroundColor: accent }}
+        />
+
+        <div className="flex items-start sm:items-center gap-3.5 flex-1 min-w-0 pl-1.5">
+          {isEp && thumb ? (
+            <div className="shrink-0 w-24 sm:w-28 aspect-video rounded-xl overflow-hidden border-2 border-[#0c0f0e] bg-[#13201e]">
+              <img
+                src={thumb}
+                alt={item.displayLine}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          ) : (
+            <div className="shrink-0 w-12 sm:w-14 aspect-[2/3] rounded-xl overflow-hidden border-2 border-[#0c0f0e] bg-[#13201e]">
+              <PosterArtwork
+                posterPath={item.posterPath}
+                title={item.title}
+                mediaType={isEp ? 'tv' : 'movie'}
+                size="w185"
+                className="w-full h-full"
+              />
+            </div>
+          )}
+
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[10px]">
+              <span
+                className="ink-sharp font-bold px-2 py-0.5 rounded-md border border-[#0c0f0e] inline-flex items-center gap-1"
+                style={{
+                  backgroundColor: accent,
+                  color: '#0c0f0e',
+                }}
+              >
+                {isEp ? <Tv size={10} strokeWidth={2.8} /> : <Film size={10} strokeWidth={2.8} />}
+                {isEp ? 'Series Episode' : 'Movie'}
+              </span>
+              {isEp && item.episodeCode && (
+                <span className="font-bold px-2 py-0.5 rounded-md border border-[#20e6d2]/45 bg-[#0f2120] text-[#20e6d2]">
+                  {item.episodeCode}
+                </span>
+              )}
+              {item.runtimeMinutes ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#ffd13b]/30 bg-[#17150a] text-[#ffd13b] font-bold">
                   <Clock size={10} />
                   {item.runtimeMinutes} Min
                 </span>
@@ -501,30 +621,33 @@ export const WatchCalendarView: React.FC = () => {
                 </span>
               )}
             </div>
-            <p className="font-display font-bold text-xs sm:text-sm text-[#f6f2e8] line-clamp-1">
+
+            <p className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] leading-snug break-words">
               {item.title}
             </p>
-            <p className="text-[11px] text-[#cdd8d1] line-clamp-1">{item.subtitle}</p>
+            <p className="text-xs sm:text-[13px] text-[#b5c9c1] leading-snug break-words">
+              {isEp ? item.subtitle : 'Feature Film'}
+            </p>
           </div>
         </div>
 
-        <div className="shrink-0 flex flex-wrap items-center gap-2 self-end sm:self-center">
+        <div className="shrink-0 flex flex-wrap items-center justify-end gap-2 pt-3 md:pt-0 border-t md:border-t-0 border-[#1e302d] pl-1.5 md:pl-0 w-full md:w-auto">
           <input
             type="date"
             disabled={busy}
             value={item.date}
             onChange={(e) => void handleDateEdit(item, e.target.value)}
             aria-label={`Change Watched Date For ${item.displayLine}`}
-            className="input-3d !py-1.5 !px-2 !w-auto font-mono-num text-[10px] [color-scheme:dark]"
+            className="input-3d !py-1.5 !px-2.5 !w-auto flex-1 sm:flex-initial min-w-[130px] font-mono-num text-[11px] [color-scheme:dark]"
           />
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleHideFromCalendar(item)}
             title="Exclude From Calendar (Keeps History & Stats)"
-            className="btn-3d btn-3d-surface h-8 px-2.5 text-[10px] hover:!border-[#ff5a26] hover:!text-[#ff9b75]"
+            className="btn-3d btn-3d-surface h-9 px-3 text-[11px] hover:!border-[#ff5a26] hover:!text-[#ff9b75]"
           >
-            <CalendarOff size={12} />
+            <CalendarOff size={13} />
             Hide
           </button>
           {item.source === 'manual' && item.manualEntryId && (
@@ -534,13 +657,13 @@ export const WatchCalendarView: React.FC = () => {
               onClick={() => setManualToDelete(item)}
               aria-label={`Delete Manual Entry ${item.displayLine}`}
               title="Delete Manual Entry"
-              className="btn-3d btn-3d-surface h-8 w-8 !p-0 hover:!border-[#e63946] hover:!text-[#ff6b7a]"
+              className="btn-3d btn-3d-surface h-9 w-9 !p-0 hover:!border-[#e63946] hover:!text-[#ff6b7a]"
             >
-              <Trash2 size={12} />
+              <Trash2 size={13} />
             </button>
           )}
         </div>
-      </div>
+      </article>
     );
   };
 
@@ -550,7 +673,6 @@ export const WatchCalendarView: React.FC = () => {
       <YearlyViewingReport
         visibleEpisodes={visibleEpisodes}
         visibleMovies={visibleMovies}
-        hiddenCount={hiddenCount}
       />
 
       {/* Cinematic Calendar Header + Controls (Monthly Report) */}
@@ -637,7 +759,7 @@ export const WatchCalendarView: React.FC = () => {
                 className="btn-3d btn-3d-lime h-9 px-3.5 text-[11px] whitespace-nowrap shrink-0"
               >
                 <Plus size={14} strokeWidth={2.8} />
-                Add Watched Title
+                Add Watched Titles
               </button>
 
               <button
@@ -844,20 +966,35 @@ export const WatchCalendarView: React.FC = () => {
             </div>
           </div>
 
-          {/* Selected Day Panel */}
-          <div className="min-w-0 lg:col-span-5 insights-cinema-bg rounded-[24px] sm:rounded-[30px] p-4 sm:p-6 flex flex-col gap-4 min-h-[340px] overflow-hidden">
-            <div className="border-b-2 border-[#2f4540] pb-3.5">
-              <p className="font-mono-num text-[10px] font-bold text-[#ffd13b]">
-                Selected Date Activity
-              </p>
-              <h3 className="font-display font-black text-xl text-[#f6f2e8]">
-                {formatCalendarDate(selectedDate)}
-              </h3>
-              <p className="mt-1 font-mono-num text-[11px] text-[#cdd8d1]">
+          {/* Selected Day Panel (Redesigned for zero overlap & clean long-title wrapping) */}
+          <div className="min-w-0 lg:col-span-5 insights-cinema-bg rounded-[24px] sm:rounded-[30px] border-2 border-[#2f4540] p-4 sm:p-6 flex flex-col gap-4 min-h-[360px] overflow-hidden">
+            <div className="flex items-start justify-between gap-3 border-b-2 border-[#263a36] pb-4 min-w-0">
+              <div className="min-w-0 space-y-1">
+                <p className="font-mono-num text-[10.5px] font-bold text-[#ffd13b]">
+                  Selected Date Activity
+                </p>
+                <h3 className="font-display font-black text-xl sm:text-2xl text-[#f6f2e8] leading-tight break-words">
+                  {formatCalendarDate(selectedDate)}
+                </h3>
+              </div>
+              <span className="shrink-0 font-mono-num text-[11px] font-bold px-2.5 py-1 rounded-xl border border-[#ffd13b]/40 bg-[#19160a] text-[#ffd13b]">
                 {selectedItems.length}{' '}
-                {selectedItems.length === 1 ? 'Title Logged' : 'Items Logged'}
-              </p>
+                {selectedItems.length === 1 ? 'Entry' : 'Entries'}
+              </span>
             </div>
+
+            {selectedItems.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 font-mono-num text-[10.5px]">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#c8ff2e]/35 bg-[#121a0f] text-[#c8ff2e] font-bold">
+                  <Film size={11} />
+                  {selectedItems.filter((i) => i.kind === 'movie').length} Movies
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#20e6d2]/35 bg-[#0e1c1b] text-[#20e6d2] font-bold">
+                  <Tv size={11} />
+                  {selectedItems.filter((i) => i.kind === 'episode').length} Episodes
+                </span>
+              </div>
+            )}
 
             <AnimatePresence mode="wait">
               <motion.div
@@ -866,20 +1003,20 @@ export const WatchCalendarView: React.FC = () => {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.16 }}
-                className="flex-1 space-y-3 max-h-[420px] overflow-y-auto clean-scroll pr-1"
+                className="flex-1 space-y-3 max-h-[500px] overflow-y-auto clean-scroll pr-1 min-w-0"
               >
                 {selectedItems.length === 0 ? (
-                  <div className="py-12 text-center space-y-2">
+                  <div className="rounded-2xl border-2 border-dashed border-[#2c403c] bg-[#0b1312]/80 py-12 px-4 text-center space-y-2.5">
                     <CalendarDays size={30} className="mx-auto text-[#4d6760]" />
-                    <p className="font-display font-bold text-sm text-[#cdd8d1]">
+                    <p className="font-display font-bold text-sm sm:text-base text-[#dce6e1]">
                       No Calendar Activity On This Date
                     </p>
-                    <p className="text-xs text-[#98aba2] max-w-xs mx-auto">
-                      Mark A Movie Watched Or Track Episodes In Any Playlist To See Them Here.
+                    <p className="text-xs text-[#95aba3] max-w-xs mx-auto leading-relaxed">
+                      Mark A Movie Watched Or Use Add Watched Titles To Log Movies And Episodes Here.
                     </p>
                   </div>
                 ) : (
-                  selectedItems.map(renderActivityCard)
+                  selectedItems.map(renderDayPanelCard)
                 )}
               </motion.div>
             </AnimatePresence>
@@ -887,46 +1024,70 @@ export const WatchCalendarView: React.FC = () => {
         </section>
       ) : (
         /* ============================================================
-           CHRONOLOGICAL LIST VIEW
+           CHRONOLOGICAL LIST VIEW (Redesigned Timeline Cards)
            ============================================================ */
-        <section className="insights-cinema-bg rounded-[30px] p-5 sm:p-7 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#2f4540] pb-4">
-            <h3 className="font-display font-black text-2xl text-[#f6f2e8]">
-              Chronological Watch Log ({visibleActivities.length})
-            </h3>
-            <span className="font-mono-num text-[11px] text-[#a9bbb3]">
-              Excluded Items Remain In History &amp; Stats
-            </span>
+        <section className="insights-cinema-bg rounded-[28px] sm:rounded-[32px] border-2 border-[#2f4540] p-4 sm:p-7 space-y-6 min-w-0 overflow-hidden">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b-2 border-[#263a36] pb-4 min-w-0">
+            <div className="space-y-1 min-w-0">
+              <p className="font-mono-num text-[10.5px] font-bold text-[#c8ff2e]">
+                Timeline · Newest First
+              </p>
+              <h3 className="font-display font-black text-2xl sm:text-3xl text-[#f6f2e8] leading-tight">
+                Chronological Watch Log
+              </h3>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0 font-mono-num text-[11px]">
+              <span className="px-2.5 py-1 rounded-lg border border-[#314541] bg-[#0c1413] text-[#f6f2e8] font-bold">
+                {visibleActivities.length}{' '}
+                {visibleActivities.length === 1 ? 'Total Entry' : 'Total Entries'}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg border border-[#314541] bg-[#0c1413] text-[#ffd13b] font-bold">
+                {groupedList.length}{' '}
+                {groupedList.length === 1 ? 'Active Day' : 'Active Days'}
+              </span>
+            </div>
           </div>
 
           {groupedList.length === 0 ? (
-            <div className="py-14 text-center space-y-2">
+            <div className="rounded-2xl border-2 border-dashed border-[#2c403c] bg-[#0b1312]/80 py-14 px-5 text-center space-y-2.5">
               <CalendarDays size={32} className="mx-auto text-[#4d6760]" />
-              <p className="font-display font-bold text-base text-[#f6f2e8]">
+              <p className="font-display font-bold text-base sm:text-lg text-[#f6f2e8]">
                 No Dated Watch Activity Yet
               </p>
-              <p className="text-xs text-[#98aba2] max-w-sm mx-auto">
+              <p className="text-xs text-[#98aba2] max-w-sm mx-auto leading-relaxed">
                 Existing Watched Items Without A Recorded Date Are Never Invented Or Backfilled.
               </p>
             </div>
           ) : (
-            <div className="space-y-6">
-              {groupedList.map((group) => (
-                <div key={group.date} className="space-y-3">
-                  <div className="flex items-center gap-3">
-                    <span className="font-display font-bold text-base text-[#ffd13b]">
-                      {formatCalendarDate(group.date)}
-                    </span>
-                    <span className="h-[1px] flex-1 bg-[#2e423e]" />
-                    <span className="font-mono-num text-[10px] text-[#98aba2]">
-                      {group.items.length} {group.items.length === 1 ? 'Item' : 'Items'}
-                    </span>
+            <div className="space-y-7 min-w-0">
+              {groupedList.map((group) => {
+                const groupMovies = group.items.filter((i) => i.kind === 'movie').length;
+                const groupEps = group.items.filter((i) => i.kind === 'episode').length;
+                const summaryParts: string[] = [];
+                if (groupMovies > 0) {
+                  summaryParts.push(`${groupMovies} ${groupMovies === 1 ? 'Movie' : 'Movies'}`);
+                }
+                if (groupEps > 0) {
+                  summaryParts.push(`${groupEps} ${groupEps === 1 ? 'Episode' : 'Episodes'}`);
+                }
+                return (
+                  <div key={group.date} className="space-y-3 min-w-0">
+                    <div className="flex flex-wrap items-center gap-3 min-w-0">
+                      <span className="inline-flex items-center gap-2 font-display font-bold text-sm sm:text-base text-[#0c0f0e] bg-[#ffd13b] border-2 border-[#0c0f0e] px-3 py-1 rounded-xl ink-sharp shrink-0">
+                        <CalendarDays size={14} strokeWidth={2.6} />
+                        {formatCalendarDate(group.date)}
+                      </span>
+                      <span className="hidden sm:block h-[2px] flex-1 bg-[#253a36] rounded-full" />
+                      <span className="font-mono-num text-[11px] font-bold text-[#a6bbb3] px-2.5 py-1 rounded-lg border border-[#2a3f3a] bg-[#0b1312] shrink-0">
+                        {summaryParts.join(' · ')}
+                      </span>
+                    </div>
+                    <div className="space-y-2.5 min-w-0">
+                      {group.items.map(renderListViewCard)}
+                    </div>
                   </div>
-                  <div className="space-y-2.5">
-                    {group.items.map(renderActivityCard)}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

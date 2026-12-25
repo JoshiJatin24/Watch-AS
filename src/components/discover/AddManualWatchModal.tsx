@@ -3,14 +3,19 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   Calendar,
+  Check,
+  CheckCheck,
   ChevronDown,
+  Clock,
   Film,
   Plus,
   Search,
+  Sparkles,
   Tv,
   X,
 } from 'lucide-react';
 import type {
+  ManualWatchEntryInput,
   MediaType,
   TmdbEpisodeDetail,
   TmdbMediaItem,
@@ -20,12 +25,13 @@ import type {
 import {
   fetchTvSeasonDetails,
   fetchTvSeasonsList,
+  getStillUrl,
   getTmdbConfigMessage,
   isTmdbConfigured,
   searchTmdbMedia,
 } from '../../lib/tmdb';
 import { formatEpisodeCode, getTodayIstIso } from '../../lib/dateTz';
-import { formatReleaseYear } from '../../lib/format';
+import { formatReleaseYear, toTitleCase } from '../../lib/format';
 import { useTracker } from '../../context/TrackerContext';
 import { usePlaylists } from '../../context/PlaylistContext';
 import { PosterArtwork } from '../PosterArtwork';
@@ -48,8 +54,10 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
   const {
     episodes,
     mediaLogs,
+    manualEntries,
     manualMissingTable,
     addManualWatchEntry,
+    addManualWatchEntries,
   } = useTracker();
 
   const [mediaType, setMediaType] = useState<MediaType>('movie');
@@ -61,7 +69,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
   const [selectedTitle, setSelectedTitle] = useState<TmdbMediaItem | null>(null);
   const [watchedDate, setWatchedDate] = useState<string>(defaultDate || getTodayIstIso());
 
-  // TV Season & Episode selection state
+  // TV Season & Multi-Episode Selection State
   const [seasons, setSeasons] = useState<TmdbSeasonSummary[]>([]);
   const [seasonsLoading, setSeasonsLoading] = useState(false);
   const [seasonsError, setSeasonsError] = useState<string | null>(null);
@@ -69,7 +77,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
   const [seasonDetailsMap, setSeasonDetailsMap] = useState<Record<number, TmdbSeasonDetails>>({});
   const [episodesLoading, setEpisodesLoading] = useState(false);
   const [episodesError, setEpisodesError] = useState<string | null>(null);
-  const [selectedEpisodeNum, setSelectedEpisodeNum] = useState<number | null>(null);
+  const [selectedEpNumbers, setSelectedEpNumbers] = useState<Set<number>>(new Set());
 
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -87,13 +95,17 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     setResults([]);
     setSearchError(null);
     setSelectedTitle(null);
-    setWatchedDate(defaultDate && /^\d{4}-\d{2}-\d{2}$/.test(defaultDate) ? defaultDate : getTodayIstIso());
+    setWatchedDate(
+      defaultDate && /^\d{4}-\d{2}-\d{2}$/.test(defaultDate)
+        ? defaultDate
+        : getTodayIstIso()
+    );
     setSeasons([]);
     setSeasonsError(null);
     setSelectedSeasonNum(null);
     setSeasonDetailsMap({});
     setEpisodesError(null);
-    setSelectedEpisodeNum(null);
+    setSelectedEpNumbers(new Set());
     setSubmitError(null);
     setSaving(false);
 
@@ -122,7 +134,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     }
 
     if (!isTmdbConfigured) {
-      setSearchError(getTmdbConfigMessage());
+      setSearchError(toTitleCase(getTmdbConfigMessage()));
       setResults([]);
       return;
     }
@@ -134,16 +146,18 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       try {
         const res = await searchTmdbMedia(trimmed, mediaType, controller.signal);
         if (!controller.signal.aborted) {
-          setResults(res.slice(0, 16));
+          setResults(res.slice(0, 18));
         }
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
-          setSearchError(err instanceof Error ? err.message : 'TMDB Search Failed.');
+          setSearchError(
+            toTitleCase(err instanceof Error ? err.message : 'TMDB Search Failed.')
+          );
         }
       } finally {
         if (!controller.signal.aborted) setSearching(false);
       }
-    }, 300);
+    }, 280);
 
     return () => {
       window.clearTimeout(timer);
@@ -155,7 +169,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
   useEffect(() => {
     if (!open || !selectedTitle || selectedTitle.media_type !== 'tv') return;
     if (!isTmdbConfigured) {
-      setSeasonsError(getTmdbConfigMessage());
+      setSeasonsError(toTitleCase(getTmdbConfigMessage()));
       return;
     }
 
@@ -165,7 +179,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     setSeasons([]);
     setSelectedSeasonNum(null);
     setSeasonDetailsMap({});
-    setSelectedEpisodeNum(null);
+    setSelectedEpNumbers(new Set());
     setEpisodesError(null);
 
     fetchTvSeasonsList(selectedTitle.id, controller.signal)
@@ -181,7 +195,9 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       .catch((err) => {
         if ((err as Error).name !== 'AbortError') {
           setSeasonsError(
-            err instanceof Error ? err.message : 'Could Not Load Seasons From TMDB.'
+            toTitleCase(
+              err instanceof Error ? err.message : 'Could Not Load Seasons From TMDB.'
+            )
           );
         }
       })
@@ -203,12 +219,6 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       return;
     }
     if (seasonDetailsMap[selectedSeasonNum]) {
-      const existingEps = seasonDetailsMap[selectedSeasonNum].episodes;
-      setSelectedEpisodeNum((prev) =>
-        prev !== null && existingEps.some((e) => e.episode_number === prev)
-          ? prev
-          : existingEps[0]?.episode_number ?? null
-      );
       return;
     }
 
@@ -216,18 +226,18 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     const targetSeason = selectedSeasonNum;
     setEpisodesLoading(true);
     setEpisodesError(null);
-    setSelectedEpisodeNum(null);
 
     fetchTvSeasonDetails(selectedTitle.id, targetSeason, controller.signal)
       .then((details) => {
         if (controller.signal.aborted) return;
         setSeasonDetailsMap((prev) => ({ ...prev, [targetSeason]: details }));
-        setSelectedEpisodeNum(details.episodes[0]?.episode_number ?? null);
       })
       .catch((err) => {
         if ((err as Error).name !== 'AbortError') {
           setEpisodesError(
-            err instanceof Error ? err.message : 'Could Not Load Episodes From TMDB.'
+            toTitleCase(
+              err instanceof Error ? err.message : 'Could Not Load Episodes From TMDB.'
+            )
           );
         }
       })
@@ -244,12 +254,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     return seasonDetailsMap[selectedSeasonNum]?.episodes || [];
   }, [seasonDetailsMap, selectedSeasonNum]);
 
-  const selectedEpisode: TmdbEpisodeDetail | null = useMemo(() => {
-    if (selectedEpisodeNum === null) return null;
-    return activeEpisodes.find((e) => e.episode_number === selectedEpisodeNum) || null;
-  }, [activeEpisodes, selectedEpisodeNum]);
-
-  // Precompute active playlist watched keys so we also prevent accidental same-date
+  // Precompute active playlist watched keys so we prevent accidental same-date
   // duplicates against existing playlist-generated Calendar/History entries.
   const { playlistWatchedMovies, playlistSeriesIds } = useMemo(() => {
     const movies = new Set<number>();
@@ -263,6 +268,104 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     return { playlistWatchedMovies: movies, playlistSeriesIds: series };
   }, [playlists]);
 
+  // Track which episodes in the active season are already logged on the chosen date
+  const alreadyLoggedEpNums = useMemo(() => {
+    const logged = new Set<number>();
+    if (!selectedTitle || selectedTitle.media_type !== 'tv' || selectedSeasonNum === null) {
+      return logged;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(watchedDate)) return logged;
+
+    for (const m of manualEntries) {
+      if (
+        m.media_type === 'tv' &&
+        m.tmdb_id === selectedTitle.id &&
+        m.season_number === selectedSeasonNum &&
+        m.episode_number !== null &&
+        m.watched_on.slice(0, 10) === watchedDate
+      ) {
+        logged.add(m.episode_number);
+      }
+    }
+
+    for (const ep of episodes) {
+      if (
+        ep.watched &&
+        playlistSeriesIds.has(ep.series_tmdb_id) &&
+        ep.series_tmdb_id === selectedTitle.id &&
+        ep.season_number === selectedSeasonNum &&
+        ep.watched_on?.slice(0, 10) === watchedDate
+      ) {
+        logged.add(ep.episode_number);
+      }
+    }
+    return logged;
+  }, [selectedTitle, selectedSeasonNum, watchedDate, manualEntries, episodes, playlistSeriesIds]);
+
+  // Check if selected movie is already logged on the chosen date
+  const movieAlreadyLoggedOnDate = useMemo(() => {
+    if (!selectedTitle || selectedTitle.media_type !== 'movie') return false;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(watchedDate)) return false;
+
+    const dupManual = manualEntries.some(
+      (m) =>
+        m.media_type === 'movie' &&
+        m.tmdb_id === selectedTitle.id &&
+        m.watched_on.slice(0, 10) === watchedDate
+    );
+    if (dupManual) return true;
+
+    return mediaLogs.some(
+      (log) =>
+        log.media_type === 'movie' &&
+        log.tmdb_id === selectedTitle.id &&
+        log.watched_on?.slice(0, 10) === watchedDate &&
+        playlistWatchedMovies.has(log.tmdb_id)
+    );
+  }, [selectedTitle, watchedDate, manualEntries, mediaLogs, playlistWatchedMovies]);
+
+  // Available (non-duplicate) episodes for current date
+  const selectableEpisodes = useMemo(
+    () => activeEpisodes.filter((ep) => !alreadyLoggedEpNums.has(ep.episode_number)),
+    [activeEpisodes, alreadyLoggedEpNums]
+  );
+
+  // Selected valid episode objects (automatically excludes any episode already logged on the chosen date)
+  const selectedEpisodesList = useMemo(
+    () =>
+      selectableEpisodes.filter((ep) => selectedEpNumbers.has(ep.episode_number)),
+    [selectableEpisodes, selectedEpNumbers]
+  );
+
+  const allSeasonSelected =
+    selectableEpisodes.length > 0 &&
+    selectedEpisodesList.length === selectableEpisodes.length;
+
+  const toggleEpisode = (epNum: number) => {
+    if (alreadyLoggedEpNums.has(epNum)) return;
+    setSubmitError(null);
+    setSelectedEpNumbers((prev) => {
+      const next = new Set(prev);
+      if (next.has(epNum)) next.delete(epNum);
+      else next.add(epNum);
+      return next;
+    });
+  };
+
+  const handleSelectAllSeason = () => {
+    setSubmitError(null);
+    if (allSeasonSelected) {
+      setSelectedEpNumbers(new Set());
+    } else {
+      setSelectedEpNumbers(new Set(selectableEpisodes.map((ep) => ep.episode_number)));
+    }
+  };
+
+  const handleClearEpisodes = () => {
+    setSubmitError(null);
+    setSelectedEpNumbers(new Set());
+  };
+
   const handleSwitchType = (next: MediaType) => {
     if (next === mediaType) return;
     setMediaType(next);
@@ -271,7 +374,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     setSeasons([]);
     setSelectedSeasonNum(null);
     setSeasonDetailsMap({});
-    setSelectedEpisodeNum(null);
+    setSelectedEpNumbers(new Set());
     setSubmitError(null);
     setSearchError(null);
   };
@@ -287,17 +390,9 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     }
 
     if (selectedTitle.media_type === 'movie') {
-      // Check against existing playlist-logged watch on the exact same date
-      const sameDatePlaylistMovie = mediaLogs.some(
-        (log) =>
-          log.media_type === 'movie' &&
-          log.tmdb_id === selectedTitle.id &&
-          log.watched_on?.slice(0, 10) === watchedDate &&
-          playlistWatchedMovies.has(log.tmdb_id)
-      );
-      if (sameDatePlaylistMovie) {
+      if (movieAlreadyLoggedOnDate) {
         setSubmitError(
-          'This Movie Is Already Logged For That Date From Your Playlist. Pick A Different Date To Log A Rewatch.'
+          'This Movie Is Already Logged For That Date. Pick A Different Date To Log A Rewatch.'
         );
         return;
       }
@@ -314,7 +409,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       setSaving(false);
 
       if (res.error) {
-        setSubmitError(res.error);
+        setSubmitError(toTitleCase(res.error));
         return;
       }
       onAdded?.(watchedDate);
@@ -322,136 +417,225 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
       return;
     }
 
-    // TV Series Episode
-    if (selectedSeasonNum === null || !selectedEpisode) {
-      setSubmitError('Please Select Both A Season And An Episode.');
+    // TV Series — Multi-Episode Batch Save
+    if (selectedSeasonNum === null || selectedEpisodesList.length === 0) {
+      setSubmitError('Please Select At Least One Episode To Add.');
       return;
     }
 
-    const sameDatePlaylistEp = episodes.some(
-      (ep) =>
-        ep.watched &&
-        playlistSeriesIds.has(ep.series_tmdb_id) &&
-        ep.series_tmdb_id === selectedTitle.id &&
-        ep.season_number === selectedSeasonNum &&
-        ep.episode_number === selectedEpisode.episode_number &&
-        ep.watched_on?.slice(0, 10) === watchedDate
-    );
-    if (sameDatePlaylistEp) {
-      setSubmitError(
-        'This Episode Is Already Logged For That Date From Your Playlist. Pick A Different Date To Log A Rewatch.'
-      );
-      return;
-    }
-
-    setSaving(true);
-    const res = await addManualWatchEntry({
+    const inputs: ManualWatchEntryInput[] = selectedEpisodesList.map((ep) => ({
       media_type: 'tv',
       tmdb_id: selectedTitle.id,
       title: selectedTitle.title,
       poster_path: selectedTitle.poster_path,
       release_date: selectedTitle.release_date,
       season_number: selectedSeasonNum,
-      episode_number: selectedEpisode.episode_number,
-      episode_tmdb_id: selectedEpisode.id,
-      episode_name: selectedEpisode.name,
-      still_path: selectedEpisode.still_path,
-      runtime_minutes: selectedEpisode.runtime,
+      episode_number: ep.episode_number,
+      episode_tmdb_id: ep.id,
+      episode_name: ep.name,
+      still_path: ep.still_path,
+      runtime_minutes: ep.runtime,
       watched_on: watchedDate,
-    });
+    }));
+
+    setSaving(true);
+    const res = await addManualWatchEntries(inputs);
     setSaving(false);
 
     if (res.error) {
-      setSubmitError(res.error);
+      setSubmitError(toTitleCase(res.error));
       return;
     }
     onAdded?.(watchedDate);
     onClose();
   };
 
+  const isTvMode = selectedTitle ? selectedTitle.media_type === 'tv' : mediaType === 'tv';
+  const accentColor = isTvMode ? '#20e6d2' : '#c8ff2e';
+  const accentRim = isTvMode ? '#009c8d' : '#7ea800';
+  const currentStep = !selectedTitle
+    ? 1
+    : isTvMode
+      ? selectedEpisodesList.length > 0
+        ? 3
+        : 2
+      : 2;
+
+  const steps = isTvMode
+    ? [
+        { num: 1, label: 'Find Series' },
+        { num: 2, label: 'Pick Episodes' },
+        { num: 3, label: 'Save Date' },
+      ]
+    : [
+        { num: 1, label: 'Find Movie' },
+        { num: 2, label: 'Pick Date' },
+      ];
+
+  const submitLabel = saving
+    ? 'Saving Entries...'
+    : selectedTitle?.media_type === 'tv'
+      ? selectedEpisodesList.length === 0
+        ? 'Select Episodes To Add'
+        : selectedEpisodesList.length === 1
+          ? 'Add 1 Episode'
+          : `Add ${selectedEpisodesList.length} Episodes`
+      : 'Add Movie To Calendar';
+
   return (
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-[135] flex items-center justify-center p-3 sm:p-5 no-print"
+          className="fixed inset-0 z-[135] flex items-center justify-center p-2.5 sm:p-5 no-print"
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-manual-watch-title"
         >
+          {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => !saving && onClose()}
-            className="absolute inset-0 bg-black/82"
+            className="absolute inset-0 bg-black/84"
           />
 
+          {/* Modal Shell */}
           <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 18 }}
+            initial={{ opacity: 0, scale: 0.95, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
-            transition={{ type: 'spring', stiffness: 390, damping: 28 }}
-            className="relative w-full max-w-2xl rounded-[28px] border-2 border-[#c8ff2e]/65 bg-[#0c1413] overflow-hidden max-h-[90vh] flex flex-col"
+            exit={{ opacity: 0, scale: 0.96, y: 10 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+            className="relative w-full max-w-3xl rounded-[26px] sm:rounded-[30px] border-2 bg-[#0a1211] overflow-hidden max-h-[92vh] flex flex-col min-w-0"
             style={{
-              boxShadow:
-                '0 1px 0 rgba(255,255,255,0.14) inset, 0 8px 0 0 #070a09, 0 32px 76px -14px rgba(0,0,0,0.92), 0 0 42px -12px rgba(200,255,46,0.4)',
+              borderColor: `${accentColor}99`,
+              boxShadow: `0 1px 0 rgba(255,255,255,0.12) inset, 0 10px 0 0 #060908, 0 36px 80px -16px rgba(0,0,0,0.95)`,
             }}
           >
+            {/* Top Accent Rail */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none h-[3px] w-full shrink-0"
+              style={{ backgroundColor: accentColor }}
+            />
+
             {/* Pinned Header */}
-            <div className="shrink-0 p-5 sm:p-6 border-b-2 border-[#2a3f3a] bg-[#0a1010] space-y-4">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="font-mono-num text-[10.5px] font-bold tracking-[0.14em] text-[#c8ff2e]">
-                    Manual Watch Log
-                  </p>
-                  <h2
-                    id="add-manual-watch-title"
-                    className="mt-0.5 font-display font-black text-xl sm:text-2xl text-[#f6f2e8]"
+            <div className="shrink-0 px-4 sm:px-6 pt-5 pb-4 border-b-2 border-[#223532] bg-[#080f0e] space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className="shrink-0 w-10 h-10 sm:w-11 sm:h-11 rounded-2xl border-2 border-[#0c0f0e] flex items-center justify-center"
+                    style={{
+                      backgroundColor: accentColor,
+                      color: '#0c0f0e',
+                      boxShadow: `0 3px 0 0 ${accentRim}`,
+                    }}
                   >
-                    Add Watched Title
-                  </h2>
+                    {isTvMode ? (
+                      <Tv size={19} strokeWidth={2.6} />
+                    ) : (
+                      <Film size={19} strokeWidth={2.6} />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p
+                      className="font-mono-num text-[11px] font-bold"
+                      style={{ color: accentColor }}
+                    >
+                      Manual Watch Logger
+                    </p>
+                    <h2
+                      id="add-manual-watch-title"
+                      className="font-display font-black text-xl sm:text-2xl text-[#f6f2e8] leading-tight"
+                    >
+                      Add Watched Titles
+                    </h2>
+                  </div>
                 </div>
+
                 <button
                   type="button"
                   disabled={saving}
                   onClick={onClose}
-                  aria-label="Close Add Watched Title Dialog"
+                  aria-label="Close Add Watched Titles Window"
                   className="btn-3d btn-3d-surface w-9 h-9 !p-0 shrink-0"
                 >
                   <X size={17} />
                 </button>
               </div>
 
-              {/* Media Type Toggle */}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchType('movie')}
-                  className={`btn-3d h-9 px-4 text-xs tracking-wider ${
-                    mediaType === 'movie' ? 'btn-3d-lime' : 'btn-3d-surface'
-                  }`}
-                >
-                  <Film size={14} strokeWidth={2.6} />
-                  Movie
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchType('tv')}
-                  className={`btn-3d h-9 px-4 text-xs tracking-wider ${
-                    mediaType === 'tv' ? 'btn-3d-aqua' : 'btn-3d-surface'
-                  }`}
-                >
-                  <Tv size={14} strokeWidth={2.6} />
-                  TV Series
-                </button>
+              {/* Step Progress Bar + Type Switcher Row */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl border-2 border-[#283c38] bg-[#0d1615] self-start">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchType('movie')}
+                    className={`btn-3d h-8 px-3.5 text-xs !rounded-lg ${
+                      mediaType === 'movie'
+                        ? 'btn-3d-lime'
+                        : '!border-0 !bg-transparent !text-[#b9cbc3] !shadow-none hover:!text-[#f6f2e8]'
+                    }`}
+                  >
+                    <Film size={13} strokeWidth={2.6} />
+                    Movie
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchType('tv')}
+                    className={`btn-3d h-8 px-3.5 text-xs !rounded-lg ${
+                      mediaType === 'tv'
+                        ? 'btn-3d-aqua'
+                        : '!border-0 !bg-transparent !text-[#b9cbc3] !shadow-none hover:!text-[#f6f2e8]'
+                    }`}
+                  >
+                    <Tv size={13} strokeWidth={2.6} />
+                    TV Series
+                  </button>
+                </div>
+
+                {/* Compact Step Pills */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {steps.map((step, idx) => {
+                    const isActive = currentStep === step.num;
+                    const isDone = currentStep > step.num;
+                    return (
+                      <React.Fragment key={step.num}>
+                        <span
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-mono-num text-[10.5px] font-bold transition-colors"
+                          style={{
+                            backgroundColor: isActive
+                              ? `${accentColor}20`
+                              : isDone
+                                ? '#13211e'
+                                : '#0d1514',
+                            borderColor: isActive
+                              ? accentColor
+                              : isDone
+                                ? `${accentColor}66`
+                                : '#263834',
+                            color: isActive || isDone ? accentColor : '#7c948c',
+                          }}
+                        >
+                          <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-current text-[9px]">
+                            {isDone ? <Check size={9} strokeWidth={3} /> : step.num}
+                          </span>
+                          {step.label}
+                        </span>
+                        {idx < steps.length - 1 && (
+                          <span className="w-2 h-[2px] rounded-full bg-[#263834]" />
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Search Input (when choosing a title) */}
+              {/* Search Input (Step 1) */}
               {!selectedTitle && (
                 <div className="relative">
                   <Search
                     size={17}
-                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)]"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8ea49c]"
                   />
                   <input
                     ref={inputRef}
@@ -460,25 +644,25 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder={
                       mediaType === 'movie'
-                        ? 'Search Movie On TMDB...'
-                        : 'Search TV Series On TMDB...'
+                        ? 'Search Any Movie Name...'
+                        : 'Search Any TV Series Name...'
                     }
-                    className="input-3d !pl-11"
+                    className="input-3d !pl-11 !py-3 text-sm"
                   />
                 </div>
               )}
             </div>
 
-            {/* Scrollable Body */}
-            <div className="clean-scroll flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+            {/* Scrollable Content Body */}
+            <div className="clean-scroll flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 min-w-0">
               {manualMissingTable && (
                 <div
                   role="alert"
-                  className="rounded-2xl border-2 border-[#ffd13b] bg-[#1e190b] p-3.5 flex items-start gap-2.5 text-xs text-[#ffe68a]"
+                  className="rounded-2xl border-2 border-[#ffd13b] bg-[#1d180a] p-4 flex items-start gap-3 text-xs text-[#ffe68a] leading-relaxed"
                 >
-                  <AlertCircle size={16} className="shrink-0 mt-0.5" />
+                  <AlertCircle size={17} className="shrink-0 mt-0.5" />
                   <span>
-                    Run <code>supabase/migrations/009_manual_watch_entries.sql</code> In Your
+                    Please Run <code>supabase/migrations/009_manual_watch_entries.sql</code> In Your
                     Supabase SQL Editor To Enable Saving Manual Watch Entries.
                   </span>
                 </div>
@@ -487,9 +671,9 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
               {submitError && (
                 <div
                   role="alert"
-                  className="rounded-2xl border-2 border-[#e63946] bg-[#241013] p-3.5 flex items-start gap-2.5 text-xs font-medium text-[#ffe3e6]"
+                  className="rounded-2xl border-2 border-[#e63946] bg-[#241013] p-4 flex items-start gap-3 text-xs font-semibold text-[#ffe3e6]"
                 >
-                  <AlertCircle size={16} className="shrink-0 mt-0.5 text-[#ff6b7a]" />
+                  <AlertCircle size={17} className="shrink-0 mt-0.5 text-[#ff6b7a]" />
                   <span>{submitError}</span>
                 </div>
               )}
@@ -497,15 +681,26 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
               {!selectedTitle ? (
                 <>
                   {query.trim().length < 2 && (
-                    <div className="py-10 text-center space-y-2">
-                      <p className="font-display font-bold text-sm sm:text-base text-[#f6f2e8]">
+                    <div className="rounded-[22px] border-2 border-dashed border-[#2c403c] bg-[#0d1615] py-10 px-5 text-center space-y-3">
+                      <div
+                        className="mx-auto w-12 h-12 rounded-2xl border-2 border-[#0c0f0e] flex items-center justify-center"
+                        style={{
+                          backgroundColor: `${accentColor}20`,
+                          borderColor: `${accentColor}66`,
+                          color: accentColor,
+                        }}
+                      >
+                        <Sparkles size={21} />
+                      </div>
+                      <p className="font-display font-bold text-base sm:text-lg text-[#f6f2e8]">
                         {mediaType === 'movie'
-                          ? 'Search For A Movie To Log'
-                          : 'Search For A TV Series To Log An Episode'}
+                          ? 'Find A Movie To Log'
+                          : 'Find A TV Series To Log Multiple Episodes'}
                       </p>
-                      <p className="text-xs text-[#a9bbb3] max-w-sm mx-auto">
-                        This Adds Directly To Your Watch Calendar And Watch History Without
-                        Modifying Any Playlist.
+                      <p className="text-xs text-[#9cb2aa] max-w-md mx-auto leading-relaxed">
+                        {mediaType === 'movie'
+                          ? 'Search By Title, Pick Your Exact Watch Date, And Save Directly To Your Calendar Without Modifying Any Playlist.'
+                          : 'Select A Series, Pick A Season, Check One Or Many Episodes, Choose Your Watch Date, And Save Together In One Action.'}
                       </p>
                     </div>
                   )}
@@ -518,14 +713,22 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                     </div>
                   )}
 
-                  {!searching && !searchError && query.trim().length >= 2 && results.length === 0 && (
-                    <div className="py-10 text-center text-sm text-[#cdd8d1]">
-                      No Matches Found On TMDB For &ldquo;{query.trim()}&rdquo;.
-                    </div>
-                  )}
+                  {!searching &&
+                    !searchError &&
+                    query.trim().length >= 2 &&
+                    results.length === 0 && (
+                      <div className="py-12 text-center space-y-1.5">
+                        <p className="font-display font-bold text-base text-[#f6f2e8]">
+                          No Matches Found
+                        </p>
+                        <p className="text-xs text-[#9cb2aa]">
+                          Try A Different Spelling Or Search Term For &ldquo;{toTitleCase(query.trim())}&rdquo;.
+                        </p>
+                      </div>
+                    )}
 
                   {!searching && !searchError && results.length > 0 && (
-                    <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {results.map((media) => (
                         <button
                           key={`${media.media_type}-${media.id}`}
@@ -534,42 +737,47 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                             setSelectedTitle(media);
                             setSubmitError(null);
                           }}
-                          className="w-full text-left rounded-2xl border-2 border-[#2f4540] bg-[#101918] hover:border-[#c8ff2e] p-3 flex items-center justify-between gap-3.5 transition-colors cursor-pointer"
+                          className="group w-full text-left rounded-2xl border-2 border-[#2a3e3a] bg-[#0e1817] hover:border-[#ffd13b] p-3 flex items-center gap-3.5 transition-all cursor-pointer min-w-0"
+                          style={{ boxShadow: '0 4px 0 0 #070a09' }}
                         >
-                          <div className="flex items-center gap-3.5 min-w-0">
-                            <div className="shrink-0 w-11 aspect-[2/3] rounded-lg overflow-hidden border border-[#0c0f0e]">
-                              <PosterArtwork
-                                posterPath={media.poster_path}
-                                title={media.title}
-                                mediaType={media.media_type}
-                                size="w185"
-                                className="w-full h-full"
-                              />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-display font-bold text-sm text-[#f6f2e8] truncate">
-                                {media.title}
-                              </p>
-                              <div className="mt-1 flex items-center gap-2 font-mono-num text-[11px]">
-                                <span
-                                  className="ink-sharp px-1.5 py-0.5 rounded border border-[#0c0f0e] text-[10px] font-bold"
-                                  style={{
-                                    backgroundColor:
-                                      media.media_type === 'tv'
-                                        ? 'var(--accent-aqua)'
-                                        : 'var(--accent-lime)',
-                                    color: '#0c0f0e',
-                                  }}
-                                >
-                                  {media.media_type === 'tv' ? 'Series' : 'Movie'}
-                                </span>
-                                <span className="text-[#b5c4be]">
-                                  {formatReleaseYear(media.release_date)}
-                                </span>
-                              </div>
+                          <div className="shrink-0 w-12 aspect-[2/3] rounded-xl overflow-hidden border-2 border-[#0c0f0e]">
+                            <PosterArtwork
+                              posterPath={media.poster_path}
+                              title={media.title}
+                              mediaType={media.media_type}
+                              size="w185"
+                              className="w-full h-full"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <p className="font-display font-bold text-sm text-[#f6f2e8] leading-snug line-clamp-2 break-words">
+                              {media.title}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2 font-mono-num text-[10.5px]">
+                              <span
+                                className="ink-sharp px-1.5 py-0.5 rounded-md border border-[#0c0f0e] text-[10px] font-bold"
+                                style={{
+                                  backgroundColor:
+                                    media.media_type === 'tv'
+                                      ? 'var(--accent-aqua)'
+                                      : 'var(--accent-lime)',
+                                  color: '#0c0f0e',
+                                }}
+                              >
+                                {media.media_type === 'tv' ? 'Series' : 'Movie'}
+                              </span>
+                              <span className="text-[#9fb3ab]">
+                                {formatReleaseYear(media.release_date)}
+                              </span>
                             </div>
                           </div>
-                          <span className="shrink-0 font-mono-num text-[10px] font-bold px-2.5 py-1 rounded-lg border border-[#354a45] text-[#c8ff2e]">
+                          <span
+                            className="shrink-0 font-mono-num text-[10px] font-bold px-2.5 py-1 rounded-lg border transition-colors"
+                            style={{
+                              borderColor: `${accentColor}55`,
+                              color: accentColor,
+                            }}
+                          >
                             Select
                           </span>
                         </button>
@@ -581,142 +789,139 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                 <form
                   id="manual-watch-entry-form"
                   onSubmit={(e) => void handleSubmit(e)}
-                  className="space-y-5"
+                  className="space-y-5 min-w-0"
                 >
-                  {/* Selected Title Summary Card */}
-                  <div className="rounded-2xl border-2 border-[#354a45] bg-[#101918] p-3.5 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="shrink-0 w-12 aspect-[2/3] rounded-lg overflow-hidden border border-[#0c0f0e]">
-                        <PosterArtwork
-                          posterPath={selectedTitle.poster_path}
-                          title={selectedTitle.title}
-                          mediaType={selectedTitle.media_type}
-                          size="w185"
-                          className="w-full h-full"
-                        />
-                      </div>
-                      <div className="min-w-0 space-y-1">
-                        <span
-                          className="inline-flex items-center gap-1 ink-sharp px-2 py-0.5 rounded-md border border-[#0c0f0e] font-mono-num text-[10px] font-bold"
-                          style={{
-                            backgroundColor:
-                              selectedTitle.media_type === 'tv'
-                                ? 'var(--accent-aqua)'
-                                : 'var(--accent-lime)',
-                            color: '#0c0f0e',
-                          }}
-                        >
-                          {selectedTitle.media_type === 'tv' ? (
-                            <Tv size={10} />
-                          ) : (
-                            <Film size={10} />
-                          )}
-                          {selectedTitle.media_type === 'tv' ? 'TV Series' : 'Movie'}
-                        </span>
-                        <p className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] line-clamp-1">
-                          {selectedTitle.title}
-                        </p>
-                        <p className="font-mono-num text-[11px] text-[#9eb2aa]">
-                          {formatReleaseYear(selectedTitle.release_date)}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedTitle(null);
-                        setSubmitError(null);
+                  {/* Selected Title Banner + Date Card */}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 min-w-0">
+                    <div
+                      className="md:col-span-7 rounded-2xl border-2 bg-[#0e1817] p-3.5 flex items-center justify-between gap-3 min-w-0"
+                      style={{
+                        borderColor: `${accentColor}55`,
+                        boxShadow: '0 4px 0 0 #070a09',
                       }}
-                      className="btn-3d btn-3d-surface h-8 px-3 text-[10.5px] shrink-0"
                     >
-                      Change
-                    </button>
+                      <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                        <div className="shrink-0 w-12 sm:w-14 aspect-[2/3] rounded-xl overflow-hidden border-2 border-[#0c0f0e]">
+                          <PosterArtwork
+                            posterPath={selectedTitle.poster_path}
+                            title={selectedTitle.title}
+                            mediaType={selectedTitle.media_type}
+                            size="w185"
+                            className="w-full h-full"
+                          />
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <span
+                            className="inline-flex items-center gap-1 ink-sharp px-2 py-0.5 rounded-md border border-[#0c0f0e] font-mono-num text-[10px] font-bold"
+                            style={{
+                              backgroundColor: accentColor,
+                              color: '#0c0f0e',
+                            }}
+                          >
+                            {isTvMode ? <Tv size={10} /> : <Film size={10} />}
+                            {isTvMode ? 'TV Series' : 'Movie'}
+                          </span>
+                          <p className="font-display font-bold text-sm sm:text-base text-[#f6f2e8] leading-snug break-words line-clamp-2">
+                            {selectedTitle.title}
+                          </p>
+                          <p className="font-mono-num text-[11px] text-[#9cb2aa]">
+                            Released {formatReleaseYear(selectedTitle.release_date)}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedTitle(null);
+                          setSelectedEpNumbers(new Set());
+                          setSubmitError(null);
+                        }}
+                        className="btn-3d btn-3d-surface h-8 px-3 text-[11px] shrink-0"
+                      >
+                        Change
+                      </button>
+                    </div>
+
+                    {/* Watched Date Card */}
+                    <div
+                      className="md:col-span-5 rounded-2xl border-2 border-[#ffd13b]/50 bg-[#12140d] p-3.5 flex flex-col justify-center gap-2 min-w-0"
+                      style={{ boxShadow: '0 4px 0 0 #070a09' }}
+                    >
+                      <label
+                        htmlFor="manual-watch-date"
+                        className="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-bold text-[#ffd13b]"
+                      >
+                        <Calendar size={13} />
+                        Watched Date (IST)
+                      </label>
+                      <input
+                        id="manual-watch-date"
+                        type="date"
+                        value={watchedDate}
+                        onChange={(e) => {
+                          setWatchedDate(e.target.value);
+                          setSubmitError(null);
+                        }}
+                        className="input-3d !py-2.5 text-sm font-mono-num font-bold [color-scheme:dark]"
+                        required
+                      />
+                    </div>
                   </div>
 
-                  {/* Season & Episode Pickers for TV Series */}
+                  {/* Duplicate Notice for Movies */}
+                  {selectedTitle.media_type === 'movie' && movieAlreadyLoggedOnDate && (
+                    <div className="rounded-2xl border-2 border-[#ff7a4d]/70 bg-[#22130e] p-3.5 flex items-start gap-2.5 text-xs text-[#ffd6c5]">
+                      <AlertCircle size={16} className="shrink-0 mt-0.5 text-[#ff7a4d]" />
+                      <span>
+                        This Movie Is Already Logged On {watchedDate}. Pick A Different Date To Log A Rewatch.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* TV Series: Season Picker + Multi-Episode Checkbox List */}
                   {selectedTitle.media_type === 'tv' && (
-                    <div className="space-y-4">
+                    <div className="space-y-4 min-w-0">
                       {seasonsLoading && (
                         <CinemaLoader compact label="Loading Seasons From TMDB" />
                       )}
 
                       {!seasonsLoading && seasonsError && (
-                        <div className="rounded-xl border-2 border-[#e63946] bg-[#210d10] p-3 text-xs text-[#ffe3e6]">
+                        <div className="rounded-2xl border-2 border-[#e63946] bg-[#210d10] p-4 text-xs text-[#ffe3e6]">
                           {seasonsError}
                         </div>
                       )}
 
                       {!seasonsLoading && !seasonsError && seasons.length > 0 && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          {/* Season Selector */}
-                          <div className="space-y-1.5">
-                            <label
-                              htmlFor="manual-watch-season"
-                              className="block font-mono-num text-[11px] font-bold text-[#20e6d2]"
-                            >
-                              Season
-                            </label>
-                            <div className="relative">
-                              <select
-                                id="manual-watch-season"
-                                value={selectedSeasonNum ?? ''}
-                                onChange={(e) => {
-                                  const nextVal = Number(e.target.value);
-                                  setSelectedSeasonNum(nextVal);
-                                  setSelectedEpisodeNum(null);
-                                  setSubmitError(null);
-                                }}
-                                className="input-3d !py-2.5 !pr-9 text-xs font-medium appearance-none cursor-pointer [color-scheme:dark]"
+                        <>
+                          {/* Season Toolbar */}
+                          <div className="rounded-2xl border-2 border-[#2a3e3a] bg-[#0e1716] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3.5 min-w-0">
+                            <div className="space-y-1.5 flex-1 min-w-0 sm:max-w-[260px]">
+                              <label
+                                htmlFor="manual-watch-season"
+                                className="block font-mono-num text-[11px] font-bold text-[#20e6d2]"
                               >
-                                {seasons.map((s) => (
-                                  <option key={s.id} value={s.season_number}>
-                                    {s.season_number > 0
-                                      ? `Season ${s.season_number} (${s.episode_count} Ep)`
-                                      : `Specials (${s.episode_count} Ep)`}
-                                  </option>
-                                ))}
-                              </select>
-                              <ChevronDown
-                                size={15}
-                                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#20e6d2]"
-                              />
-                            </div>
-                          </div>
-
-                          {/* Episode Selector */}
-                          <div className="space-y-1.5">
-                            <label
-                              htmlFor="manual-watch-episode"
-                              className="block font-mono-num text-[11px] font-bold text-[#20e6d2]"
-                            >
-                              Episode
-                            </label>
-                            {episodesLoading ? (
-                              <div className="input-3d !py-2.5 text-xs text-[#a9bbb3]">
-                                Loading Episodes...
-                              </div>
-                            ) : episodesError ? (
-                              <div className="rounded-xl border border-[#e63946] bg-[#210d10] p-2.5 text-[11px] text-[#ffe3e6]">
-                                {episodesError}
-                              </div>
-                            ) : (
+                                Select Season
+                              </label>
                               <div className="relative">
                                 <select
-                                  id="manual-watch-episode"
-                                  value={selectedEpisodeNum ?? ''}
+                                  id="manual-watch-season"
+                                  value={selectedSeasonNum ?? ''}
                                   onChange={(e) => {
-                                    setSelectedEpisodeNum(Number(e.target.value));
+                                    setSelectedSeasonNum(Number(e.target.value));
+                                    setSelectedEpNumbers(new Set());
                                     setSubmitError(null);
                                   }}
-                                  className="input-3d !py-2.5 !pr-9 text-xs font-medium appearance-none cursor-pointer [color-scheme:dark]"
+                                  className="input-3d !py-2.5 !pr-9 text-xs font-semibold appearance-none cursor-pointer [color-scheme:dark]"
                                 >
-                                  {activeEpisodes.map((ep) => (
-                                    <option key={ep.id} value={ep.episode_number}>
-                                      {formatEpisodeCode(
-                                        selectedSeasonNum ?? 0,
-                                        ep.episode_number
-                                      )}{' '}
-                                      – {ep.name}
+                                  {seasons.map((s) => (
+                                    <option key={s.id} value={s.season_number}>
+                                      {s.season_number > 0
+                                        ? `Season ${s.season_number} (${s.episode_count} ${
+                                            s.episode_count === 1 ? 'Episode' : 'Episodes'
+                                          })`
+                                        : `Specials (${s.episode_count} ${
+                                            s.episode_count === 1 ? 'Episode' : 'Episodes'
+                                          })`}
                                     </option>
                                   ))}
                                 </select>
@@ -725,73 +930,216 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                                   className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#20e6d2]"
                                 />
                               </div>
-                            )}
+                            </div>
+
+                            {/* Selection Summary & Bulk Controls */}
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="font-mono-num text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-[#20e6d2]/45 bg-[#0f1f1e] text-[#20e6d2]">
+                                {selectedEpisodesList.length} Of {selectableEpisodes.length} Selected
+                              </span>
+                              <button
+                                type="button"
+                                disabled={episodesLoading || selectableEpisodes.length === 0}
+                                onClick={handleSelectAllSeason}
+                                className="btn-3d btn-3d-aqua h-9 px-3 text-[11px]"
+                              >
+                                <CheckCheck size={14} strokeWidth={2.6} />
+                                {allSeasonSelected ? 'Deselect All' : 'Select All Season'}
+                              </button>
+                              {selectedEpisodesList.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleClearEpisodes}
+                                  className="btn-3d btn-3d-surface h-9 px-3 text-[11px]"
+                                >
+                                  Clear Selection
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
+
+                          {/* Episodes Grid */}
+                          {episodesLoading ? (
+                            <CinemaLoader compact label="Loading Season Episodes" />
+                          ) : episodesError ? (
+                            <div className="rounded-2xl border-2 border-[#e63946] bg-[#210d10] p-4 text-xs text-[#ffe3e6]">
+                              {episodesError}
+                            </div>
+                          ) : activeEpisodes.length === 0 ? (
+                            <div className="rounded-2xl border border-dashed border-[#314541] p-8 text-center text-xs text-[#9cb2aa]">
+                              No Episodes Listed On TMDB For This Season.
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5">
+                              {alreadyLoggedEpNums.size > 0 && (
+                                <p className="text-[11px] text-[#ffd13b] font-medium">
+                                  {alreadyLoggedEpNums.size}{' '}
+                                  {alreadyLoggedEpNums.size === 1 ? 'Episode Is' : 'Episodes Are'}{' '}
+                                  Already Logged On {watchedDate}. Pick A Different Date To Log A Rewatch.
+                                </p>
+                              )}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[320px] overflow-y-auto clean-scroll pr-1">
+                                {activeEpisodes.map((ep) => {
+                                  const isAlreadyLogged = alreadyLoggedEpNums.has(
+                                    ep.episode_number
+                                  );
+                                  const isChecked =
+                                    !isAlreadyLogged &&
+                                    selectedEpNumbers.has(ep.episode_number);
+                                  const still = getStillUrl(ep.still_path, 'w300');
+                                  const code = formatEpisodeCode(
+                                    selectedSeasonNum ?? 0,
+                                    ep.episode_number
+                                  );
+
+                                  return (
+                                    <button
+                                      key={ep.id}
+                                      type="button"
+                                      disabled={isAlreadyLogged}
+                                      onClick={() => toggleEpisode(ep.episode_number)}
+                                      aria-pressed={isChecked}
+                                      className={`w-full text-left rounded-2xl border-2 p-2.5 flex items-start gap-3 transition-all min-w-0 ${
+                                        isAlreadyLogged
+                                          ? 'border-[#253632] bg-[#0b1312] opacity-55 cursor-not-allowed'
+                                          : isChecked
+                                            ? 'border-[#20e6d2] bg-[#0e2020] cursor-pointer'
+                                            : 'border-[#2a3e3a] bg-[#0d1615] hover:border-[#4b6862] cursor-pointer'
+                                      }`}
+                                      style={{
+                                        boxShadow: isChecked
+                                          ? '0 3px 0 0 #008275'
+                                          : '0 3px 0 0 #070a09',
+                                      }}
+                                    >
+                                      {/* Checkbox */}
+                                      <span
+                                        aria-hidden="true"
+                                        className="shrink-0 mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center transition-colors"
+                                        style={{
+                                          backgroundColor: isChecked
+                                            ? '#20e6d2'
+                                            : isAlreadyLogged
+                                              ? '#1f2e2b'
+                                              : 'transparent',
+                                          borderColor: isChecked
+                                            ? '#0c0f0e'
+                                            : isAlreadyLogged
+                                              ? '#3a4f4a'
+                                              : '#56706a',
+                                          color: '#0c0f0e',
+                                        }}
+                                      >
+                                        {(isChecked || isAlreadyLogged) && (
+                                          <Check size={13} strokeWidth={3.2} />
+                                        )}
+                                      </span>
+
+                                      {/* Optional Compact Still Thumbnail */}
+                                      {still && (
+                                        <div className="hidden min-[440px]:block shrink-0 w-16 aspect-video rounded-lg overflow-hidden border border-[#0c0f0e] bg-[#131f1e]">
+                                          <img
+                                            src={still}
+                                            alt={code}
+                                            loading="lazy"
+                                            decoding="async"
+                                            className="w-full h-full object-cover"
+                                          />
+                                        </div>
+                                      )}
+
+                                      {/* Episode Details */}
+                                      <div className="min-w-0 flex-1 space-y-1">
+                                        <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[10px]">
+                                          <span
+                                            className="ink-sharp font-bold px-1.5 py-0.5 rounded border border-[#0c0f0e]"
+                                            style={{
+                                              backgroundColor: isChecked
+                                                ? '#20e6d2'
+                                                : '#1a2826',
+                                              color: isChecked ? '#0c0f0e' : '#20e6d2',
+                                            }}
+                                          >
+                                            {code}
+                                          </span>
+                                          {ep.runtime ? (
+                                            <span className="inline-flex items-center gap-0.5 text-[#ffd13b] font-bold">
+                                              <Clock size={9} />
+                                              {ep.runtime} Min
+                                            </span>
+                                          ) : null}
+                                          {isAlreadyLogged && (
+                                            <span className="font-bold px-1.5 py-0.5 rounded bg-[#1e1a0e] border border-[#ffd13b]/40 text-[#ffd13b]">
+                                              Already Logged
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="text-xs font-semibold text-[#f6f2e8] leading-snug break-words">
+                                          {ep.name || `Episode ${ep.episode_number}`}
+                                        </p>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </>
                       )}
 
                       {!seasonsLoading && !seasonsError && seasons.length === 0 && (
-                        <p className="text-xs text-[#a9bbb3]">
+                        <p className="text-xs text-[#9cb2aa]">
                           No Season Information Found On TMDB For This Series.
                         </p>
                       )}
                     </div>
                   )}
-
-                  {/* Date Picker */}
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="manual-watch-date"
-                      className="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-bold text-[#ffd13b]"
-                    >
-                      <Calendar size={13} />
-                      Watched Date (IST)
-                    </label>
-                    <input
-                      id="manual-watch-date"
-                      type="date"
-                      value={watchedDate}
-                      onChange={(e) => {
-                        setWatchedDate(e.target.value);
-                        setSubmitError(null);
-                      }}
-                      className="input-3d !py-2.5 text-sm font-mono-num font-bold [color-scheme:dark]"
-                      required
-                    />
-                  </div>
                 </form>
               )}
             </div>
 
             {/* Pinned Footer */}
             {selectedTitle && (
-              <div className="shrink-0 px-5 sm:px-6 py-4 border-t-2 border-[#2a3f3a] bg-[#0a1010] flex flex-wrap items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={onClose}
-                  className="btn-3d btn-3d-surface h-10 px-4 text-xs"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  form="manual-watch-entry-form"
-                  disabled={
-                    saving ||
-                    (selectedTitle.media_type === 'tv' &&
-                      (seasonsLoading ||
-                        episodesLoading ||
-                        selectedSeasonNum === null ||
-                        !selectedEpisode))
-                  }
-                  className={`btn-3d h-10 px-5 text-xs ${
-                    selectedTitle.media_type === 'tv' ? 'btn-3d-aqua' : 'btn-3d-lime'
-                  }`}
-                >
-                  <Plus size={14} strokeWidth={3} />
-                  {saving ? 'Adding...' : 'Add To Calendar & History'}
-                </button>
+              <div className="shrink-0 px-4 sm:px-6 py-4 border-t-2 border-[#223532] bg-[#080f0e] flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-[11px] font-medium text-[#95aba3] text-center sm:text-left">
+                  {selectedTitle.media_type === 'tv'
+                    ? selectedEpisodesList.length > 0
+                      ? `Ready To Save ${selectedEpisodesList.length} ${
+                          selectedEpisodesList.length === 1 ? 'Episode' : 'Episodes'
+                        } For ${watchedDate}.`
+                      : 'Check One Or More Episodes Above To Continue.'
+                    : `Saves Directly To Calendar & History For ${watchedDate}.`}
+                </p>
+
+                <div className="flex items-center justify-end gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={onClose}
+                    className="btn-3d btn-3d-surface h-10 px-4 text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    form="manual-watch-entry-form"
+                    disabled={
+                      saving ||
+                      (selectedTitle.media_type === 'movie'
+                        ? movieAlreadyLoggedOnDate
+                        : seasonsLoading ||
+                          episodesLoading ||
+                          selectedSeasonNum === null ||
+                          selectedEpisodesList.length === 0)
+                    }
+                    className={`btn-3d h-10 px-5 text-xs ${
+                      isTvMode ? 'btn-3d-aqua' : 'btn-3d-lime'
+                    }`}
+                  >
+                    <Plus size={14} strokeWidth={3} />
+                    {submitLabel}
+                  </button>
+                </div>
               </div>
             )}
           </motion.div>

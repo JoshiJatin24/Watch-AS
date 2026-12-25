@@ -154,6 +154,9 @@ interface TrackerContextValue {
   addManualWatchEntry: (
     input: ManualWatchEntryInput
   ) => Promise<ActionResult<ManualWatchEntry>>;
+  addManualWatchEntries: (
+    inputs: ManualWatchEntryInput[]
+  ) => Promise<ActionResult<{ inserted: ManualWatchEntry[]; skippedCount: number }>>;
   updateManualWatchDate: (
     id: string,
     watchedOn: string
@@ -1332,6 +1335,157 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
     [user, commitManualEntries, recordLastUpdated]
   );
 
+  const addManualWatchEntries = useCallback(
+    async (
+      inputs: ManualWatchEntryInput[]
+    ): Promise<ActionResult<{ inserted: ManualWatchEntry[]; skippedCount: number }>> => {
+      if (!supabase || !user) {
+        return { error: 'Please Sign In To Add Manual Watch Entries.' };
+      }
+      if (inputs.length === 0) {
+        return { error: 'Please Select At Least One Episode To Add.' };
+      }
+
+      const nowIso = new Date().toISOString();
+      const seenKeys = new Set<string>();
+      const existingKeys = new Set<string>();
+
+      for (const entry of manualEntriesRef.current) {
+        const d = entry.watched_on.slice(0, 10);
+        const key =
+          entry.media_type === 'tv'
+            ? `tv:${entry.tmdb_id}:${entry.season_number}:${entry.episode_number}:${d}`
+            : `movie:${entry.tmdb_id}:${d}`;
+        existingKeys.add(key);
+      }
+
+      const payloads: Array<{
+        user_id: string;
+        media_type: MediaType;
+        tmdb_id: number;
+        title: string;
+        poster_path: string | null;
+        release_date: string | null;
+        season_number: number | null;
+        episode_number: number | null;
+        episode_tmdb_id: number | null;
+        episode_name: string;
+        still_path: string | null;
+        runtime_minutes: number | null;
+        watched_on: string;
+        watched_at: string;
+        exclude_from_calendar: boolean;
+        entry_source: 'manual';
+      }> = [];
+      let skippedCount = 0;
+
+      for (const input of inputs) {
+        const cleanDate = input.watched_on?.slice(0, 10) || '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+          return { error: 'Please Select A Valid Watch Date.' };
+        }
+        const isTv = input.media_type === 'tv';
+        if (
+          isTv &&
+          (typeof input.season_number !== 'number' ||
+            input.season_number < 0 ||
+            typeof input.episode_number !== 'number' ||
+            input.episode_number < 1)
+        ) {
+          return { error: 'Please Select Valid Season And Episode Numbers.' };
+        }
+
+        const key = isTv
+          ? `tv:${input.tmdb_id}:${input.season_number}:${input.episode_number}:${cleanDate}`
+          : `movie:${input.tmdb_id}:${cleanDate}`;
+
+        if (existingKeys.has(key) || seenKeys.has(key)) {
+          skippedCount += 1;
+          continue;
+        }
+        seenKeys.add(key);
+
+        const runtime =
+          typeof input.runtime_minutes === 'number' && input.runtime_minutes >= 0
+            ? Math.round(input.runtime_minutes)
+            : null;
+
+        payloads.push({
+          user_id: user.id,
+          media_type: input.media_type,
+          tmdb_id: input.tmdb_id,
+          title: input.title.trim().slice(0, 200),
+          poster_path: input.poster_path,
+          release_date: input.release_date,
+          season_number: isTv ? input.season_number! : null,
+          episode_number: isTv ? input.episode_number! : null,
+          episode_tmdb_id: isTv ? input.episode_tmdb_id ?? null : null,
+          episode_name: isTv ? (input.episode_name || '').trim().slice(0, 200) : '',
+          still_path: isTv ? input.still_path ?? null : null,
+          runtime_minutes: runtime,
+          watched_on: cleanDate,
+          watched_at: nowIso,
+          exclude_from_calendar: false,
+          entry_source: 'manual',
+        });
+      }
+
+      if (payloads.length === 0) {
+        return {
+          error:
+            inputs.length === 1
+              ? 'This Episode Is Already Manually Logged For That Date.'
+              : 'All Selected Episodes Are Already Logged For That Date.',
+        };
+      }
+
+      try {
+        const { data, error: insErr } = await supabase
+          .from('manual_watch_entries')
+          .insert(payloads)
+          .select(
+            'id, user_id, media_type, tmdb_id, title, poster_path, release_date, season_number, episode_number, episode_tmdb_id, episode_name, still_path, runtime_minutes, watched_on, watched_at, exclude_from_calendar, entry_source, created_at, updated_at'
+          );
+
+        if (insErr) {
+          if (insErr.code === '42P01' || insErr.code === 'PGRST205') {
+            setManualMissingTable(true);
+            return {
+              error:
+                'Manual Watch Table Missing: Run supabase/migrations/009_manual_watch_entries.sql In Your Supabase SQL Editor.',
+            };
+          }
+          if (insErr.code === '23505') {
+            return {
+              error: 'One Or More Selected Episodes Are Already Logged For That Date.',
+            };
+          }
+          throw insErr;
+        }
+
+        const savedRows = (data || []) as ManualWatchEntry[];
+        if (savedRows.length > 0) {
+          mutationVersionRef.current += 1;
+          manualMutationVersionRef.current += 1;
+          commitManualEntries((prev) => {
+            const byId = new Map<string, ManualWatchEntry>();
+            for (const row of savedRows) byId.set(row.id, row);
+            for (const row of prev) if (!byId.has(row.id)) byId.set(row.id, row);
+            return Array.from(byId.values());
+          });
+          recordLastUpdated(savedRows[0].updated_at);
+        }
+        return { data: { inserted: savedRows, skippedCount }, error: null };
+      } catch (err) {
+        console.error('[WATCH AS][Tracker] Batch Manual Entry Insert Failed:', err);
+        return {
+          error: formatTrackerError(err, 'Could Not Save Selected Episodes.'),
+        };
+      }
+    },
+    [user, commitManualEntries, recordLastUpdated]
+  );
+
   const updateManualWatchDate = useCallback(
     async (
       id: string,
@@ -1493,6 +1647,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       updateMediaWatchedDate,
       removeMediaWatchedDate,
       addManualWatchEntry,
+      addManualWatchEntries,
       updateManualWatchDate,
       toggleManualCalendarExclusion,
       deleteManualWatchEntry,
@@ -1522,6 +1677,7 @@ export const TrackerProvider: React.FC<{ children: React.ReactNode }> = ({
       updateMediaWatchedDate,
       removeMediaWatchedDate,
       addManualWatchEntry,
+      addManualWatchEntries,
       updateManualWatchDate,
       toggleManualCalendarExclusion,
       deleteManualWatchEntry,
