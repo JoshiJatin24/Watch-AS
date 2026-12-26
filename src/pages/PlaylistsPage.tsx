@@ -101,7 +101,7 @@ export const PlaylistsPage: React.FC = () => {
             <p className="font-mono-num text-[11px] font-bold tracking-[0.2em] text-[#c8ff2e]">
               Curated Vault / Your Sleeves
             </p>
-            <h1 className="font-display font-black text-4xl sm:text-5xl lg:text-6xl tracking-[-0.045em] leading-[1.02] text-[#f6f2e8] headline-extrude">
+            <h1 className="font-display font-black text-3xl sm:text-5xl lg:text-6xl tracking-[-0.045em] leading-[1.02] text-[#f6f2e8] headline-extrude break-words">
               Watchlists
             </h1>
 

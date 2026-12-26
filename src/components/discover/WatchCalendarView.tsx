@@ -101,26 +101,25 @@ export const WatchCalendarView: React.FC = () => {
     return { playlistWatchedKeys: watchedKeys, playlistSeriesIds: seriesIds };
   }, [playlists]);
 
-  const { hiddenSeriesIds, hiddenMovieIds } = useMemo(() => {
-    const seriesSet = new Set<number>();
+  const hiddenMovieIds = useMemo(() => {
     const movieSet = new Set<number>();
     for (const log of mediaLogs) {
-      if (!log.exclude_from_calendar) continue;
-      if (log.media_type === 'tv') seriesSet.add(log.tmdb_id);
-      else movieSet.add(log.tmdb_id);
+      if (log.exclude_from_calendar && log.media_type === 'movie') {
+        movieSet.add(log.tmdb_id);
+      }
     }
-    return { hiddenSeriesIds: seriesSet, hiddenMovieIds: movieSet };
+    return movieSet;
   }, [mediaLogs]);
 
   // Calendar-visible raw records (shared by YearlyViewingReport + Monthly Calendar Grid + List View)
-  // Coexists cleanly with strictly separate manual_watch_entries records.
+  // Per-episode `exclude_from_calendar` is strictly honored so manually adding specific episodes
+  // of a hidden series shows ONLY those explicitly added episodes while previously hidden seasons stay hidden.
   const { visibleEpisodes, visibleMovies } = useMemo(() => {
     const playlistEps = episodes.filter(
       (ep) =>
         ep.watched &&
         playlistSeriesIds.has(ep.series_tmdb_id) &&
         !ep.exclude_from_calendar &&
-        !hiddenSeriesIds.has(ep.series_tmdb_id) &&
         Boolean(ep.watched_on)
     );
     const playlistMovies = mediaLogs.filter(
@@ -179,7 +178,7 @@ export const WatchCalendarView: React.FC = () => {
       visibleEpisodes: [...playlistEps, ...manualVisibleEps],
       visibleMovies: [...playlistMovies, ...manualVisibleMovies],
     };
-  }, [episodes, mediaLogs, manualEntries, hiddenSeriesIds, hiddenMovieIds, playlistWatchedKeys, playlistSeriesIds]);
+  }, [episodes, mediaLogs, manualEntries, hiddenMovieIds, playlistWatchedKeys, playlistSeriesIds]);
 
   // Strictly include ONLY watched & non-hidden dated records (playlist + manual)
   const visibleActivities = useMemo<CalendarActivityItem[]>(() => {
@@ -702,11 +701,11 @@ export const WatchCalendarView: React.FC = () => {
             >
               <CalendarDays size={22} strokeWidth={2.6} />
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="font-mono-num text-[10px] font-bold tracking-[0.14em] text-[#20e6d2]">
                 Watch Calendar · Asia/Kolkata (IST)
               </p>
-              <h2 className="font-display font-black text-2xl sm:text-4xl text-[#f6f2e8] headline-extrude">
+              <h2 className="font-display font-black text-xl sm:text-4xl text-[#f6f2e8] headline-extrude break-words">
                 {MONTH_NAMES[viewMonth]} {viewYear}
               </h2>
             </div>
@@ -873,7 +872,7 @@ export const WatchCalendarView: React.FC = () => {
            MONTHLY CALENDAR GRID + SELECTED DAY DETAIL PANEL
            ============================================================ */
         <section className="grid lg:grid-cols-12 gap-6 min-w-0">
-          <div className="min-w-0 lg:col-span-7 insights-cinema-bg rounded-[24px] sm:rounded-[30px] p-3 sm:p-6 space-y-2.5 sm:space-y-3 overflow-hidden">
+          <div className="min-w-0 lg:col-span-7 insights-cinema-bg rounded-[22px] sm:rounded-[30px] p-2.5 sm:p-6 space-y-2.5 sm:space-y-3 overflow-hidden">
             <div className="grid grid-cols-7 gap-1 sm:gap-2">
               {WEEKDAYS.map((day) => (
                 <div

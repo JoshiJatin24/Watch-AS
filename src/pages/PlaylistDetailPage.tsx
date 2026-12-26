@@ -28,6 +28,7 @@ import {
   Circle,
   Copy,
   Edit3,
+  Layers,
   Plus,
   Shuffle,
   Trash2,
@@ -770,12 +771,16 @@ export const PlaylistDetailPage: React.FC = () => {
             '0 1px 0 rgba(255,255,255,0.1) inset, 0 10px 24px -12px rgba(0,0,0,0.75)',
         }}
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* Watch Status Segmented Filter: WATCHED | NOT WATCHED | MIXED */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+          {/* Watch Status Segmented Control: WATCHED | NOT WATCHED | MIXED */}
           <div
             role="group"
             aria-label="Watch Status Filter"
-            className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 rounded-xl border-2 border-[#2e4440] bg-[#0a1211] self-center lg:self-start"
+            className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex items-stretch gap-1 p-1 sm:p-1.5 rounded-2xl border-2 border-[#2f4540] bg-[#080f0e] self-center lg:self-start min-w-0"
+            style={{
+              boxShadow:
+                '0 1px 0 rgba(255,255,255,0.06) inset, 0 5px 0 0 #060908',
+            }}
           >
             {(
               [
@@ -783,46 +788,78 @@ export const PlaylistDetailPage: React.FC = () => {
                   id: 'watched' as const,
                   label: 'Watched',
                   count: filterCounts.watched,
-                  activeClass: 'btn-3d-lime',
+                  icon: CheckCircle2,
+                  activeBg: '#c8ff2e',
+                  activeRim: '#7ea800',
+                  activeText: '#0c0f0e',
+                  idleAccent: '#c8ff2e',
                 },
                 {
                   id: 'not_watched' as const,
-                  label: 'Not Watched',
+                  label: 'Unwatched',
                   count: filterCounts.notWatched,
-                  activeClass: 'btn-3d-aqua',
+                  icon: Circle,
+                  activeBg: '#20e6d2',
+                  activeRim: '#008a7c',
+                  activeText: '#0c0f0e',
+                  idleAccent: '#20e6d2',
                 },
                 {
                   id: 'mixed' as const,
                   label: 'Mixed',
                   count: filterCounts.mixed,
-                  activeClass: 'btn-3d-tangerine',
+                  icon: Layers,
+                  activeBg: '#ffd13b',
+                  activeRim: '#a87d00',
+                  activeText: '#0c0f0e',
+                  idleAccent: '#ffd13b',
                 },
               ]
             ).map((opt) => {
               const active = watchFilter === opt.id;
+              const Icon = opt.icon;
               return (
-                <button
+                <motion.button
                   key={opt.id}
                   type="button"
+                  whileTap={{ scale: 0.96 }}
                   aria-pressed={active}
                   onClick={() => setWatchFilter(opt.id)}
-                  className={`btn-3d h-8 px-3 text-[10px] tracking-wider !rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 ${
-                    active
-                      ? opt.activeClass
-                      : '!border-0 !bg-transparent !text-[#b9cbc3] !shadow-none hover:!text-[#f6f2e8]'
-                  }`}
+                  className="relative h-9 px-1.5 sm:px-3.5 rounded-xl font-display font-bold text-[10px] sm:text-xs whitespace-nowrap inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer select-none min-w-0"
+                  style={{
+                    color: active ? opt.activeText : '#c4d4cd',
+                  }}
                 >
-                  <span>{opt.label}</span>
+                  {active && (
+                    <motion.span
+                      layoutId="watchlist-filter-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      className="absolute inset-0 rounded-xl border-2 border-[#0c0f0e]"
+                      style={{
+                        backgroundColor: opt.activeBg,
+                        boxShadow: `0 2.5px 0 0 ${opt.activeRim}`,
+                      }}
+                    />
+                  )}
+                  <Icon
+                    size={13}
+                    strokeWidth={2.7}
+                    className="relative z-10 shrink-0 hidden min-[390px]:inline"
+                    style={{ color: active ? opt.activeText : opt.idleAccent }}
+                  />
+                  <span className="relative z-10 truncate">{opt.label}</span>
                   <span
-                    className="font-mono-num text-[9.5px] font-bold px-1.5 py-0.5 rounded-md leading-none"
+                    className="relative z-10 font-mono-num text-[9px] sm:text-[10px] font-bold px-1 sm:px-1.5 py-0.5 rounded-md leading-none shrink-0"
                     style={{
-                      backgroundColor: active ? 'rgba(12,15,14,0.2)' : '#162422',
-                      color: active ? '#0c0f0e' : '#cdd8d1',
+                      backgroundColor: active
+                        ? 'rgba(12, 15, 14, 0.18)'
+                        : '#13201e',
+                      color: active ? opt.activeText : opt.idleAccent,
                     }}
                   >
                     {opt.count}
                   </span>
-                </button>
+                </motion.button>
               );
             })}
           </div>

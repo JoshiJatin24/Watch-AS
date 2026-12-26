@@ -76,6 +76,7 @@
     color: var(--ink-primary);
     font-family: var(--font-body);
     scroll-behavior: smooth;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }

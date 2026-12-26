@@ -157,8 +157,8 @@ export const SortablePlaylistItem: React.FC<SortablePlaylistItemProps> = ({
 
       {/* Title & metadata */}
       <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="font-display font-bold text-sm sm:text-lg text-[#f6f2e8] leading-snug line-clamp-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <h3 className="font-display font-bold text-sm sm:text-lg text-[#f6f2e8] leading-snug line-clamp-2 break-words min-w-0">
             {item.title}
           </h3>
           {item.watched && (

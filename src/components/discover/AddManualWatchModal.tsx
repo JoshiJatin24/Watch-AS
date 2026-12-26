@@ -69,7 +69,6 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     addManualWatchEntries,
     upsertMediaLog,
     bulkMarkSeasonWatched,
-    toggleMediaCalendarExclusion,
   } = useTracker();
 
   const [mediaType, setMediaType] = useState<MediaType>('movie');
@@ -94,10 +93,8 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
   // Persistent multi-season selection keyed as `${seasonNum}:${episodeNum}`
   const [selectedEpKeys, setSelectedEpKeys] = useState<Set<string>>(new Set());
 
-  // If a Watchlisted series is currently hidden from Calendar, offer explicit unhide
-  const [unhideHiddenSeries, setUnhideHiddenSeries] = useState(true);
-
   const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -131,9 +128,9 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
     setEpisodesError(null);
     setSelectingAllSeasons(false);
     setSelectedEpKeys(new Set());
-    setUnhideHiddenSeries(true);
     setSubmitError(null);
     setSaving(false);
+    setJustSaved(false);
 
     const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 60);
     return () => window.clearTimeout(focusTimer);
@@ -624,6 +621,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
               return;
             }
           }
+          setJustSaved(true);
           setSaving(false);
           onAdded?.(
             existingLog?.watched_on && allWatchedInWatchlists
@@ -644,11 +642,13 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
           release_date: selectedTitle.release_date,
           watched_on: watchedDate,
         });
-        setSaving(false);
         if (rewatchRes.error) {
+          setSaving(false);
           setSubmitError(toTitleCase(rewatchRes.error));
           return;
         }
+        setJustSaved(true);
+        setSaving(false);
         onAdded?.(watchedDate);
         onClose();
         return;
@@ -663,12 +663,14 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
         release_date: selectedTitle.release_date,
         watched_on: watchedDate,
       });
-      setSaving(false);
 
       if (res.error) {
+        setSaving(false);
         setSubmitError(toTitleCase(res.error));
         return;
       }
+      setJustSaved(true);
+      setSaving(false);
       onAdded?.(watchedDate);
       onClose();
       return;
@@ -782,23 +784,10 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
         }
       }
 
-      // If series was previously hidden from Calendar and user explicitly opts to show it
-      if (seriesIsHiddenFromCalendar && unhideHiddenSeries) {
-        const visRes = await toggleMediaCalendarExclusion(
-          {
-            tmdb_id: selectedTitle.id,
-            media_type: 'tv',
-            title: selectedTitle.title,
-            poster_path: selectedTitle.poster_path,
-            release_date: selectedTitle.release_date,
-            runtime_minutes: null,
-          },
-          false
-        );
-        if (visRes.error) {
-          console.error('[WATCH AS][Calendar] Unhide Series Warning:', visRes.error);
-        }
-      }
+      // Do NOT call toggleMediaCalendarExclusion(false) here!
+      // Calling set_series_calendar_visibility(false) would mass-unhide all previously hidden
+      // seasons/episodes. Individual episodes saved above already have exclude_from_calendar: false,
+      // so ONLY the explicitly selected episodes appear on their chosen Calendar date while the rest stay hidden.
 
       // Automatic Full-Series Completion Detection across ALL regular seasons
       const regularSeasons = seasons.filter(
@@ -1352,17 +1341,22 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Movie Already Watched / Same-Date Notice */}
-                  {selectedTitle.media_type === 'movie' && movieWatchedInfo.sameDateLogged && (
-                    <div className="rounded-2xl border-2 border-[#ff7a4d]/70 bg-[#22130e] p-3.5 flex items-start gap-2.5 text-xs text-[#ffd6c5]">
-                      <AlertCircle size={16} className="shrink-0 mt-0.5 text-[#ff7a4d]" />
-                      <span>
-                        This Movie Is Already Logged On {formatShortCalendarDate(watchedDate)}. Pick A Different Date To Log A Rewatch.
-                      </span>
-                    </div>
-                  )}
+                  {/* Movie Already Watched / Same-Date Notice (never flash during save or closing animation) */}
+                  {!saving &&
+                    !justSaved &&
+                    selectedTitle.media_type === 'movie' &&
+                    movieWatchedInfo.sameDateLogged && (
+                      <div className="rounded-2xl border-2 border-[#ff7a4d]/70 bg-[#22130e] p-3.5 flex items-start gap-2.5 text-xs text-[#ffd6c5]">
+                        <AlertCircle size={16} className="shrink-0 mt-0.5 text-[#ff7a4d]" />
+                        <span>
+                          This Movie Is Already Logged On {formatShortCalendarDate(watchedDate)}. Pick A Different Date To Log A Rewatch.
+                        </span>
+                      </div>
+                    )}
 
-                  {selectedTitle.media_type === 'movie' &&
+                  {!saving &&
+                    !justSaved &&
+                    selectedTitle.media_type === 'movie' &&
                     movieWatchedInfo.isWatched &&
                     !movieWatchedInfo.sameDateLogged && (
                       <div className="rounded-2xl border-2 border-[#c8ff2e]/45 bg-[#121b0f] p-3.5 flex items-start gap-2.5 text-xs text-[#dffaa0]">
@@ -1377,19 +1371,14 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                       </div>
                     )}
 
-                  {/* Hidden From Calendar Warning for TV Series */}
+                  {/* Hidden From Calendar Info for TV Series */}
                   {seriesIsHiddenFromCalendar && (
-                    <label className="rounded-2xl border-2 border-[#ffd13b]/55 bg-[#1d180a] p-3.5 flex items-start gap-3 text-xs text-[#ffe68a] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={unhideHiddenSeries}
-                        onChange={(e) => setUnhideHiddenSeries(e.target.checked)}
-                        className="mt-0.5 accent-[#ffd13b] w-4 h-4 shrink-0"
-                      />
+                    <div className="rounded-2xl border-2 border-[#ffd13b]/45 bg-[#1d180a] p-3.5 flex items-start gap-2.5 text-xs text-[#ffe68a] leading-relaxed">
+                      <AlertCircle size={16} className="shrink-0 mt-0.5 text-[#ffd13b]" />
                       <span>
-                        This Series Is Currently Hidden From Calendar. Keep This Checked To Make Newly Selected Episodes Visible In Calendar And Its Right-Side List Immediately.
+                        This Series Is Hidden From Calendar. Only The Specific Episodes You Add Now Will Appear On {formatShortCalendarDate(watchedDate)}; All Previously Hidden Seasons Stay Hidden.
                       </span>
-                    </label>
+                    </div>
                   )}
 
                   {/* TV Series: Multi-Season Pill Strip + Bulk Controls + Episode Grid */}
@@ -1733,7 +1722,7 @@ export const AddManualWatchModal: React.FC<AddManualWatchModalProps> = ({
                     : `Saves To Calendar & Watchlists For ${formatShortCalendarDate(watchedDate)}.`}
                 </p>
 
-                <div className="flex items-center justify-end gap-2.5 shrink-0">
+                <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2.5 w-full sm:w-auto shrink-0">
                   <button
                     type="button"
                     disabled={saving}
